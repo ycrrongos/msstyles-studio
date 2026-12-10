@@ -100,6 +100,18 @@ impl<'a> Ctx<'a> {
             .draw_widget(self.style, class, part_id, state_id, rect, widget)
     }
 
+    /// Draws a decorative part with an explicit sizing override, no hit region.
+    fn paint_sizing(
+        &mut self,
+        class: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+        sizing: i32,
+    ) -> bool {
+        self.scene
+            .paint_widget_sizing(self.style, class, part_id, state_id, rect, Some(sizing))
+    }
     /// Draws a decorative part without adding a hit region.
     fn paint(&mut self, class: &str, part_id: i32, state_id: i32, rect: Rect) -> bool {
         self.scene
@@ -248,9 +260,39 @@ fn window_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
     if ui.frame_style() == FrameStyle::Modern && c.style.class_by_name("DWMWindow").is_some() {
         return modern_chrome(c, win, title, ui);
     }
-    let frame = 8;
-    let caption = 32;
-    let client = Rect::new(win.left + frame, win.top + caption, win.right - frame, win.bottom - frame);
+    // Frame metrics come from the theme's own images: some themes use a much
+    // thicker border or a taller caption than Aero's 8/32, and alpha in the
+    // caption/frame images is how themes fake rounded corners.
+    let caption = c
+        .scene
+        .image_slice_size(c.style, "Window", 1, 1)
+        .map(|(_, h)| h)
+        .unwrap_or(32)
+        .clamp(20, 72);
+    let left_w = c
+        .scene
+        .image_slice_size(c.style, "Window", 7, 1)
+        .map(|(w, _)| w)
+        .unwrap_or(8)
+        .clamp(1, 40);
+    let right_w = c
+        .scene
+        .image_slice_size(c.style, "Window", 8, 1)
+        .map(|(w, _)| w)
+        .unwrap_or(8)
+        .clamp(1, 40);
+    let bottom_h = c
+        .scene
+        .image_slice_size(c.style, "Window", 9, 1)
+        .map(|(_, h)| h)
+        .unwrap_or(8)
+        .clamp(1, 40);
+    let client = Rect::new(
+        win.left + left_w,
+        win.top + caption,
+        win.right - right_w,
+        win.bottom - bottom_h,
+    );
 
     // The client background is not defined by msstyles (Windows paints it with
     // the system window colour), so use the neutral control colour instead of
@@ -259,31 +301,92 @@ fn window_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
 
     let active = true;
     let frame_state = if active { 1 } else { 2 };
-    c.draw_state("Window", 7, frame_state, Rect::new(win.left, win.top + caption, win.left + frame, win.bottom - frame), None);
-    c.draw_state("Window", 8, frame_state, Rect::new(win.right - frame, win.top + caption, win.right, win.bottom - frame), None);
-    c.draw_state("Window", 9, frame_state, Rect::new(win.left + frame, win.bottom - frame, win.right - frame, win.bottom), None);
+    c.draw_state(
+        "Window",
+        7,
+        frame_state,
+        Rect::new(win.left, win.top + caption, win.left + left_w, win.bottom - bottom_h),
+        None,
+    );
+    c.draw_state(
+        "Window",
+        8,
+        frame_state,
+        Rect::new(win.right - right_w, win.top + caption, win.right, win.bottom - bottom_h),
+        None,
+    );
+    c.draw_state(
+        "Window",
+        9,
+        frame_state,
+        Rect::new(win.left + left_w, win.bottom - bottom_h, win.right - right_w, win.bottom),
+        None,
+    );
 
     let caption_rect = Rect::new(win.left, win.top, win.right, win.top + caption);
-    c.draw_state("Window", 1, if active { 1 } else { 2 }, caption_rect, None);
+    c.draw_state("Window", 1, frame_state, caption_rect, None);
+    let text_color = match c
+        .style
+        .effective_prop_map("Window", 1, frame_state)
+        .get(&crate::render::scene::ids::TEXTCOLOR)
+        .map(|p| &p.value)
+    {
+        Some(PropValue::Color(color)) => *color,
+        _ => Color::rgb(0x1a, 0x1a, 0x1a),
+    };
     c.text(
-        Rect::new(caption_rect.left + 34, caption_rect.top + 7, caption_rect.right - 220, caption_rect.bottom - 5),
+        Rect::new(
+            caption_rect.left + left_w + 8,
+            caption_rect.top + (caption - 20) / 2,
+            caption_rect.right - 220,
+            caption_rect.top + (caption - 20) / 2 + 20,
+        ),
         title,
-        Color::rgb(0x1a, 0x1a, 0x1a),
+        text_color,
         13,
         false,
         Align::Left,
     );
 
-    // Caption buttons: hover/press states follow the pointer, like Windows.
-    let buttons = [
-        ("cap_min", "MINBUTTON", 15, Rect::new(win.right - frame - 3 * 38 - 6, win.top + 4, win.right - frame - 2 * 38 - 6, win.top + caption - 4)),
-        ("cap_max", "MAXBUTTON", 17, Rect::new(win.right - frame - 2 * 38 - 6, win.top + 4, win.right - frame - 38 - 6, win.top + caption - 4)),
-        ("cap_close", "CLOSEBUTTON", 18, Rect::new(win.right - frame - 38 - 6, win.top + 4, win.right - frame - 6, win.top + caption - 4)),
+    // Caption buttons: natural theme size, placed from the right frame edge.
+    let captions = [
+        ("cap_close", "CLOSEBUTTON", 18, 2),
+        ("cap_max", "MAXBUTTON", 17, 1),
+        ("cap_min", "MINBUTTON", 15, 0),
     ];
-    for (id, part, pid, rect) in buttons {
+    let button_size = |c: &Ctx, part: i32| {
+        c.scene
+            .image_slice_size(c.style, "Window", part, 1)
+            .map(|(w, h)| (w.clamp(20, 60), h.clamp(16, 40)))
+            .unwrap_or((38, 24))
+    };
+    let gap = 2;
+    let mut right = win.right - right_w - 2;
+    for (id, part, pid, kind) in captions {
+        let (bw, bh) = button_size(c, pid);
+        let y = win.top + (caption - bh) / 2;
+        let rect = Rect::new(right - bw, y, right, y + bh);
         let state = if ui.is_pressed(id) { 3 } else if ui.is_hover(id) { 2 } else { 1 };
         let widget = c.widget(id, Action::Press, &format!("Window.{part}"));
         c.draw_state("Window", pid, state, rect, widget);
+        let contrast = c
+            .scene
+            .image_slice_center_contrast(c.style, "Window", pid, state)
+            .unwrap_or(0);
+        if contrast < 40 {
+            let average = c
+                .scene
+                .image_slice_stats(c.style, "Window", pid, state)
+                .map(|(_, _, avg)| avg)
+                .unwrap_or(200);
+            let glyph = if average > 140 {
+                Color::rgb(0x33, 0x33, 0x33)
+            } else {
+                Color::rgb(0xff, 0xff, 0xff)
+            };
+            caption_glyph(c, kind, rect, glyph);
+        }
+        right = rect.left - gap;
     }
 
     client
@@ -1084,6 +1187,22 @@ impl Ctx<'_> {
         chevron(self, rect, dir, color);
     }
 }
+fn caption_glyph(c: &mut Ctx, kind: i32, rect: Rect, color: Color) {
+    let cx = (rect.left + rect.right) / 2;
+    let cy = (rect.top + rect.bottom) / 2;
+    let size = (rect.width().min(rect.height()) / 4).clamp(3, 5);
+    match kind {
+        0 => line(c, cx - size, cy + 1, cx + size, cy + 1, color, 2),
+        1 => {
+            let box_rect = Rect::new(cx - size, cy - size, cx + size, cy + size);
+            c.scene.canvas.stroke_rect(box_rect, color, 1);
+        }
+        _ => {
+            line(c, cx - size, cy - size, cx + size, cy + size, color, 2);
+            line(c, cx + size, cy - size, cx - size, cy + size, color, 2);
+        }
+    }
+}
 fn chevron(c: &mut Ctx, rect: Rect, dir: i32, color: Color) {
     let cx = (rect.left + rect.right) / 2;
     let cy = (rect.top + rect.bottom) / 2;
@@ -1125,20 +1244,18 @@ fn line(c: &mut Ctx, x0: i32, y0: i32, x1: i32, y1: i32, color: Color, thickness
 }
 const TABS: [&str; 4] = ["按钮", "输入", "列表", "关于"];
 
-/// A tab is a flat body plus the theme's narrow left/right edge strips. The
-/// middle part is not drawn: its image is only a few pixels wide and would have
-/// to be stretched across the whole tab.
+/// Tabs are composed from the theme's three top-tab parts: left edge, middle
+/// (stretched) and right edge. The edges keep their natural width; the middle
+/// image is a vertical gradient strip, so stretching it horizontally is correct
+/// (stretching the *edge* slices was what made the sides look wrong).
 fn tab_item(c: &mut Ctx, ui: &UiState, id: &str, index: usize, rect: Rect, label: &str, top: bool) {
     let selected = ui.tab_index() == index;
     let hot = ui.is_hover(id);
     let state = if selected { 3 } else if hot { 2 } else { 1 };
-    let (_, left, right) = if top { (5, 6, 7) } else { (1, 2, 3) };
-    let edge = (rect.width() / 2).min(5);
+    let (middle, left, right) = if top { (5, 6, 7) } else { (1, 2, 3) };
     let widget = c.widget(id, Action::Tab { index }, &format!("Tab.TOPTABITEM · {label}"));
+    let state = c.ui.state_for(id, state);
 
-    // Aero tabs are mostly flat: a body plus narrow edge strips. The file only
-    // provides the 5 px edges, so paint the body in the Windows tab colours and
-    // keep the themed edges on top.
     let body = if selected {
         Color::rgb(0xff, 0xff, 0xff)
     } else if hot {
@@ -1147,20 +1264,37 @@ fn tab_item(c: &mut Ctx, ui: &UiState, id: &str, index: usize, rect: Rect, label
         Color::rgb(0xeb, 0xeb, 0xeb)
     };
     c.scene.canvas.fill_rect(rect, body);
-    c.scene.canvas.stroke_rect(rect, Color::rgb(0xcf, 0xcf, 0xcf), 1);
-    if selected {
-        c.scene.canvas.fill_rect(Rect::new(rect.left, rect.top, rect.right, rect.top + 2), Color::rgb(0x4a, 0xa3, 0xff));
+
+    let max_edge = (rect.width() / 3).max(3);
+    let left_w = c
+        .scene
+        .image_slice_size(c.style, "Tab", left, state)
+        .map(|(w, _)| w)
+        .unwrap_or(6)
+        .clamp(3, 12)
+        .min(max_edge);
+    let right_w = c
+        .scene
+        .image_slice_size(c.style, "Tab", right, state)
+        .map(|(w, _)| w)
+        .unwrap_or(6)
+        .clamp(3, 12)
+        .min(max_edge);
+    let left_rect = Rect::new(rect.left, rect.top, rect.left + left_w, rect.bottom);
+    let right_rect = Rect::new(rect.right - right_w, rect.top, rect.right, rect.bottom);
+    let mid_rect = Rect::new(left_rect.right, rect.top, right_rect.left, rect.bottom);
+    c.paint_sizing("Tab", left, state, left_rect, 1);
+    if mid_rect.width() > 0 {
+        c.paint_sizing("Tab", middle, state, mid_rect, 1);
     }
-    let left_rect = Rect::new(rect.left, rect.top, rect.left + edge, rect.bottom);
-    let right_rect = Rect::new(rect.right - edge, rect.top, rect.right, rect.bottom);
-    // Only the 5 px left/right edges are themed images; the middle is the flat
-    // body above. Drawing the middle strip would stretch a 5 px edge across the
-    // whole tab, which is what made some tabs look wrong.
-    let state = c.ui.state_for(id, state);
-    c.paint("Tab", left, state, left_rect);
-    c.paint("Tab", right, state, right_rect);
-    // One hit region for the whole tab (the edges used to add two extra
-    // clickable slivers per tab).
+    c.paint_sizing("Tab", right, state, right_rect, 1);
+    if selected {
+        c.scene.canvas.fill_rect(
+            Rect::new(rect.left + 2, rect.top, rect.right - 2, rect.top + 2),
+            Color::rgb(0x4a, 0xa3, 0xff),
+        );
+    }
+    // One hit region for the whole tab; the decorative parts are painted only.
     c.hit("Tab", 5, state, rect, widget);
     c.text(
         Rect::new(rect.left + 4, rect.top + 5, rect.right - 4, rect.bottom - 2),

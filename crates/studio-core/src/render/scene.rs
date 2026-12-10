@@ -380,6 +380,59 @@ impl Scene {
         self.push_region(style, class_name, part_id, state_id, rect, widget);
         true
     }
+    /// Draws a widget with an explicit `SIZINGTYPE` override and no hit region.
+    pub fn paint_widget_sizing(
+        &mut self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+        sizing: Option<i32>,
+    ) -> bool {
+        let before = self.regions.len();
+        let drawn = self.draw_widget_override(style, class_name, part_id, state_id, rect, None, sizing);
+        if self.regions.len() > before {
+            self.regions.pop();
+        }
+        drawn
+    }
+    /// Natural size of the image slice used by a part/state (before any
+    /// stretching). Used to size tab edges and caption buttons from the theme
+    /// instead of hard-coded pixel values.
+    pub fn image_slice_size(
+        &self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+    ) -> Option<(i32, i32)> {
+        let resolved = style.effective_prop_map(class_name, part_id, state_id);
+        let image_id = resolved
+            .get(&ids::IMAGEFILE)
+            .and_then(|p| image_id_of(p))
+            .or_else(|| resolved.get(&ids::IMAGEFILE1).and_then(|p| image_id_of(p)))?;
+        if !self.image_cache.lock().unwrap().contains_key(&image_id) {
+            let data = style.image(image_id)?;
+            let bitmap = decode_png(data).ok()?;
+            self.image_cache.lock().unwrap().insert(image_id, bitmap);
+        }
+        let cache = self.image_cache.lock().unwrap();
+        let bitmap = cache.get(&image_id)?;
+        let count = int_of(resolved.get(&ids::IMAGECOUNT)).unwrap_or(1).max(1);
+        let vertical = enum_of(resolved.get(&ids::IMAGELAYOUT)).unwrap_or(0) == 0;
+        let (width, height) = if count > 1 {
+            if vertical {
+                (bitmap.width as i32, bitmap.height as i32 / count)
+            } else {
+                (bitmap.width as i32 / count, bitmap.height as i32)
+            }
+        } else {
+            (bitmap.width as i32, bitmap.height as i32)
+        };
+        (width > 0 && height > 0).then_some((width, height))
+    }
+
     /// Contrast of the centre of a part's image slice. Borders are ignored, so
     /// a flat button background with a dark 1 px border still counts as "no
     /// glyph" and the renderer can draw a built-in chevron.
