@@ -1,0 +1,189 @@
+//! A loaded style plus the interactive preview state. Shared by the Tauri
+//! commands and the local HTTP server.
+
+use std::fmt::Write as _;
+
+use crate::render::scenes::{controls_scene, window_scene};
+use crate::render::ui::UiState;
+use crate::render::Scene;
+use crate::web;
+use crate::VisualStyle;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SceneKind {
+    Window,
+    Controls,
+}
+
+impl SceneKind {
+    pub fn from_name(name: &str) -> SceneKind {
+        match name {
+            "window" => SceneKind::Window,
+            _ => SceneKind::Controls,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SceneKind::Window => "window",
+            SceneKind::Controls => "controls",
+        }
+    }
+}
+
+pub struct Session {
+    pub style: VisualStyle,
+    pub path: String,
+    pub kind: SceneKind,
+    pub ui: UiState,
+    scene: Scene,
+}
+
+impl Session {
+    pub fn new(style: VisualStyle, path: String) -> Session {
+        let mut session = Session {
+            style,
+            path,
+            kind: SceneKind::Controls,
+            ui: UiState::demo_defaults(),
+            scene: Scene::new(1, 1, crate::color::Color::BLACK),
+        };
+        session.rebuild();
+        session
+    }
+
+    pub fn rebuild(&mut self) {
+        self.scene = match self.kind {
+            SceneKind::Window => window_scene(&self.style, &self.ui),
+            SceneKind::Controls => controls_scene(&self.style, &self.ui),
+        };
+    }
+
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    /// Wrapper with the rendered preview and (when E is active) the inspector
+    /// payload, so the UI can update both from one request.
+    pub fn payload(&self) -> String {
+        let preview = web::preview_json(&self.scene).unwrap_or_else(|e| format!("{{\"error\":{}}}", web::json_str(&e)));
+        let inspect = self.inspect_json().unwrap_or_else(|| "null".to_string());
+        format!(
+            "{{\"preview\":{},\"inspect\":{},\"scene\":{},\"widget\":{}}}",
+            preview,
+            inspect,
+            web::json_str(self.kind.as_str()),
+            web::json_str(self.ui.hover().unwrap_or(""))
+        )
+    }
+
+    /// Inspector payload for the element under the cursor (opened with E).
+    pub fn inspect_json(&self) -> Option<String> {
+        let id = self.ui.inspecting()?;
+        let region = self
+            .scene
+            .regions
+            .iter()
+            .rev()
+            .find(|r| r.widget.as_ref().is_some_and(|w| w.id == id))?
+            .clone();
+        let part = self
+            .style
+            .class_by_name(&region.class)?
+            .parts
+            .get(&region.part)?
+            .clone();
+        let current = self.ui.forced_state().unwrap_or(region.state);
+
+        let mut out = String::new();
+        let _ = write!(
+            out,
+            "{{\"widget\":{},\"class\":{},\"part\":{},\"partName\":{},\"state\":{},\"stateName\":{},\"states\":[",
+            web::json_str(&region.widget.as_ref().map(|w| w.id.clone()).unwrap_or_default()),
+            web::json_str(&region.class),
+            region.part,
+            web::json_str(&region.part_name),
+            current,
+            web::json_str(
+                part.states
+                    .get(&current)
+                    .map(|s| s.name.as_str())
+                    .unwrap_or("")
+            ),
+        );
+        let mut first = true;
+        for state in part.states.values() {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            let _ = write!(
+                out,
+                "{{\"id\":{},\"name\":{},\"current\":{}}}",
+                state.id,
+                web::json_str(&state.name),
+                state.id == current
+            );
+        }
+        out.push_str("],\"properties\":");
+        out.push_str(&web::props_array(&self.style, &region.class, region.part, current));
+        out.push('}');
+        Some(out)
+    }
+
+    /// Applies a pointer / keyboard / state event and rebuilds when needed.
+    pub fn event(
+        &mut self,
+        event: &str,
+        x: i32,
+        y: i32,
+        key: &str,
+        state: Option<i32>,
+        scene: Option<&str>,
+    ) -> bool {
+        let changed = match event {
+            "move" => {
+                let region = self.scene.region_at_cloned(x, y);
+                self.ui.on_move(region.as_ref(), x, y)
+            }
+            "down" => {
+                let region = self.scene.region_at_cloned(x, y);
+                self.ui.on_down(region.as_ref(), x, y)
+            }
+            "up" => {
+                let region = self.scene.region_at_cloned(x, y);
+                self.ui.on_up(region.as_ref(), x, y)
+            }
+            "leave" => {
+                let changed = self.ui.hover().is_some();
+                self.ui.on_move(None, 0, 0);
+                changed
+            }
+            "key" => self.ui.on_key(key),
+            "state" => state.map(|s| self.ui.select_state(s)).unwrap_or(false),
+            "scene" => {
+                if let Some(name) = scene {
+                    let kind = SceneKind::from_name(name);
+                    if kind != self.kind {
+                        self.kind = kind;
+                        self.ui.close_inspect();
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            "reset" => {
+                self.ui.reset();
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.rebuild();
+        }
+        changed
+    }
+}

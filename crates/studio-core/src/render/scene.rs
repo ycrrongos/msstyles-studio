@@ -3,10 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use crate::color::{Color, Margins, Rect};
 use crate::render::canvas::Canvas;
 use crate::render::image::{decode_png, Bitmap};
+use crate::render::ui::Widget;
 use crate::tables::Tables;
 use crate::vista::propstream::{PropValue, StyleProperty};
 use crate::vista::VisualStyle;
@@ -51,6 +53,8 @@ pub struct Region {
     pub state_name: String,
     /// Property name ids that contributed pixels to this region.
     pub props: Vec<i32>,
+    /// Set when the region behaves like a Win32 control.
+    pub widget: Option<Widget>,
 }
 
 /// Text the frontend draws on top of the canvas (the core has no font stack).
@@ -68,21 +72,28 @@ pub struct TextItem {
     pub state: Option<i32>,
 }
 
+/// Decoded style images, shared across re-renders of the same session.
+pub type ImageCache = Arc<Mutex<HashMap<i32, Bitmap>>>;
+
 #[derive(Debug)]
 pub struct Scene {
     pub canvas: Canvas,
     pub regions: Vec<Region>,
     pub texts: Vec<TextItem>,
-    image_cache: HashMap<i32, Bitmap>,
+    image_cache: ImageCache,
 }
 
 impl Scene {
     pub fn new(width: i32, height: i32, background: Color) -> Scene {
+        Self::with_cache(width, height, background, Arc::new(Mutex::new(HashMap::new())))
+    }
+
+    pub fn with_cache(width: i32, height: i32, background: Color, image_cache: ImageCache) -> Scene {
         Scene {
             canvas: Canvas::new(width, height, background),
             regions: Vec::new(),
             texts: Vec::new(),
-            image_cache: HashMap::new(),
+            image_cache,
         }
     }
 
@@ -91,6 +102,42 @@ impl Scene {
         self.regions.iter().rev().find(|r| {
             x >= r.rect.left && x < r.rect.right && y >= r.rect.top && y < r.rect.bottom
         })
+    }
+
+    pub fn region_at_cloned(&self, x: i32, y: i32) -> Option<Region> {
+        self.region_at(x, y).cloned()
+    }
+
+    /// Registers a hit region without painting the themed part. Used for
+    /// controls whose themed part is a flat colour strip (list items, where
+    /// Windows only uses the image as a selection colour).
+    pub fn push_region(
+        &mut self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+        widget: Option<Widget>,
+    ) -> bool {
+        let Some(class) = style.class_by_name(class_name) else {
+            return false;
+        };
+        let Some(part) = class.parts.get(&part_id) else {
+            return false;
+        };
+        let state = part.states.get(&state_id).or_else(|| part.states.get(&0));
+        self.regions.push(Region {
+            rect,
+            class: class_name.to_string(),
+            part: part_id,
+            part_name: part.name.clone(),
+            state: state_id,
+            state_name: state.map(|s| s.name.clone()).unwrap_or_else(|| format!("State {state_id}")),
+            props: Vec::new(),
+            widget,
+        });
+        true
     }
 
     /// Resolves a part/state by names, so scenes read like the MSDN reference
@@ -115,7 +162,7 @@ impl Scene {
             .find(|s| s.name == state_name)
             .map(|s| s.id)
             .unwrap_or(0);
-        self.draw_part(style, class, part.id, state_id, rect)
+        self.draw_widget(style, class, part.id, state_id, rect, None)
     }
 
     /// Draws one part/state into `rect` and records a hit region.
@@ -126,6 +173,21 @@ impl Scene {
         part_id: i32,
         state_id: i32,
         rect: Rect,
+    ) -> bool {
+        self.draw_widget(style, class_name, part_id, state_id, rect, None)
+    }
+
+    /// Like [`Scene::draw_part`], and attaches a widget action to the region so
+    /// the UI can forward clicks to [`crate::render::ui::UiState`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_widget(
+        &mut self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+        widget: Option<Widget>,
     ) -> bool {
         let Some(class) = style.class_by_name(class_name) else {
             return false;
@@ -190,6 +252,7 @@ impl Scene {
             state: state_id,
             state_name: state.map(|s| s.name.clone()).unwrap_or_else(|| format!("State {state_id}")),
             props: used,
+            widget,
         });
         true
     }
@@ -212,16 +275,19 @@ impl Scene {
         };
         used.push(ids::IMAGEFILE);
 
-        if !self.image_cache.contains_key(&image_id) {
+        if !self.image_cache.lock().unwrap().contains_key(&image_id) {
             let Some(data) = style.image(image_id) else {
                 return false;
             };
             let Ok(bitmap) = decode_png(data) else {
                 return false;
             };
-            self.image_cache.insert(image_id, bitmap);
+            self.image_cache.lock().unwrap().insert(image_id, bitmap);
         }
-        let bitmap = &self.image_cache[&image_id];
+        let cache = self.image_cache.lock().unwrap();
+        let Some(bitmap) = cache.get(&image_id) else {
+            return false;
+        };
 
         let image_count = int_of(resolved.get(&ids::IMAGECOUNT)).unwrap_or(1).max(1);
         let layout_vertical = enum_of(resolved.get(&ids::IMAGELAYOUT)).unwrap_or(0) == 0;
@@ -365,6 +431,7 @@ mod tests {
             state: 0,
             state_name: "S".into(),
             props: vec![],
+            widget: None,
         });
         scene.regions.push(Region {
             rect: Rect::new(10, 10, 20, 20),
@@ -374,6 +441,7 @@ mod tests {
             state: 0,
             state_name: "S".into(),
             props: vec![],
+            widget: None,
         });
         assert_eq!(scene.region_at(15, 15).unwrap().class, "B");
         assert_eq!(scene.region_at(30, 30).unwrap().class, "A");

@@ -23,3 +23,6 @@
 
 # Tauri 生成的权限 schema
 /app/src-tauri/gen/
+
+# 用户提供的主题测试素材（体积大，不进版本库）
+/WindowsTheme-test/

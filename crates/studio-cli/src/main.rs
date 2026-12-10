@@ -143,9 +143,10 @@ fn run(args: &[String]) -> Result<(), String> {
             let file = file.ok_or("preview 需要一个 .msstyles 路径")?;
             let out = out.ok_or("preview 需要 --out <out.png>")?;
             let style = VisualStyle::from_file(&file).map_err(|e| e.to_string())?;
+            let ui = studio_core::render::UiState::demo_defaults();
             let scene = match scene_name.as_str() {
-                "window" => studio_core::render::window_scene(&style),
-                "controls" => studio_core::render::controls_scene(&style),
+                "window" => studio_core::render::window_scene(&style, &ui),
+                "controls" => studio_core::render::controls_scene(&style, &ui),
                 other => return Err(format!("未知场景 {other}（window / controls）")),
             };
             let png = studio_core::render::encode_png(&scene.canvas.to_bitmap()).map_err(|e| e.to_string())?;
@@ -562,8 +563,7 @@ const UI_APP_JS: &str = include_str!("../../../app/ui/app.js");
 const UI_STYLE_CSS: &str = include_str!("../../../app/ui/style.css");
 
 struct LoadedStyle {
-    path: String,
-    style: VisualStyle,
+    session: studio_core::Session,
 }
 
 fn serve(port: u16, initial: Option<PathBuf>) -> Result<(), String> {
@@ -582,8 +582,7 @@ fn serve(port: u16, initial: Option<PathBuf>) -> Result<(), String> {
             style.stats.properties
         );
         *state.lock().map_err(|_| "状态锁失效")? = Some(LoadedStyle {
-            path: path.display().to_string(),
-            style,
+            session: studio_core::Session::new(style, path.display().to_string()),
         });
     }
 
@@ -605,7 +604,6 @@ fn handle_http(
     state: &std::sync::Arc<std::sync::Mutex<Option<LoadedStyle>>>,
 ) -> std::io::Result<()> {
     use std::io::Read;
-
     let mut buf = [0u8; 16384];
     let n = stream.read(&mut buf)?;
     let request = String::from_utf8_lossy(&buf[..n]);
@@ -640,7 +638,9 @@ fn handle_http(
                     let json = studio_core::web::summary_json(&path, &style);
                     match state.lock() {
                         Ok(mut guard) => {
-                            *guard = Some(LoadedStyle { path, style });
+                            *guard = Some(LoadedStyle {
+                                session: studio_core::Session::new(style, path),
+                            });
                         }
                         Err(_) => {
                             return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes())
@@ -657,7 +657,6 @@ fn handle_http(
             }
         }
         "/api/preview" => {
-            let scene_name = query_get(query, "scene").unwrap_or_else(|| "window".to_string());
             let guard = match state.lock() {
                 Ok(g) => g,
                 Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
@@ -665,14 +664,30 @@ fn handle_http(
             let Some(loaded) = guard.as_ref() else {
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
-            let scene = match scene_name.as_str() {
-                "controls" => studio_core::render::controls_scene(&loaded.style),
-                _ => studio_core::render::window_scene(&loaded.style),
+            let json = loaded.session.payload();
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
+        "/api/ui" => {
+            let event = query_get(query, "event").unwrap_or_default();
+            let x: i32 = query_get(query, "x").and_then(|v| v.parse().ok()).unwrap_or(-1);
+            let y: i32 = query_get(query, "y").and_then(|v| v.parse().ok()).unwrap_or(-1);
+            let key = query_get(query, "key").unwrap_or_default();
+            let state_arg: Option<i32> = query_get(query, "state").and_then(|v| v.parse().ok());
+            let scene_arg = query_get(query, "scene");
+            let mut guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
             };
-            match studio_core::web::preview_json(&scene) {
-                Ok(json) => respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes()),
-                Err(error) => respond(&mut stream, 500, "text/plain; charset=utf-8", error.as_bytes()),
-            }
+            let Some(loaded) = guard.as_mut() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let changed = loaded
+                .session
+                .event(&event, x, y, &key, state_arg, scene_arg.as_deref());
+            let mut json = loaded.session.payload();
+            // `changed` lets the UI skip decoding an identical PNG.
+            json.insert_str(1, &format!("\"changed\":{changed},"));
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
         "/api/props" => {
             let class = query_get(query, "class").unwrap_or_default();
@@ -685,7 +700,7 @@ fn handle_http(
             let Some(loaded) = guard.as_ref() else {
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
-            let json = studio_core::web::props_json(&loaded.style, &class, part, state_id);
+            let json = studio_core::web::props_json(&loaded.session.style, &class, part, state_id);
             respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
         other => respond(&mut stream, 404, "text/plain; charset=utf-8", format!("not found: {other}").as_bytes()),

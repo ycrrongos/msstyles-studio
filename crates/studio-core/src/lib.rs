@@ -5,11 +5,13 @@ pub mod color;
 pub mod json;
 pub mod platform;
 pub mod render;
+pub mod session;
 pub mod tables;
 pub mod vista;
 pub mod web;
 
 pub use color::{Color, Margins, Rect};
 pub use platform::Platform;
+pub use session::{SceneKind, Session};
 pub use tables::Tables;
 pub use vista::{VistaError, VisualStyle};

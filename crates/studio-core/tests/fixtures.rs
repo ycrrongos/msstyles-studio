@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use studio_core::render::UiState;
 use studio_core::VisualStyle;
 
 fn fixture(name: &str) -> PathBuf {
@@ -105,7 +106,7 @@ fn property_lookup_finds_bgtype() {
 #[test]
 fn window_scene_has_hit_regions() {
     let style = VisualStyle::from_file(fixture("aero-26100.msstyles")).expect("parse aero");
-    let scene = studio_core::render::window_scene(&style);
+    let scene = studio_core::render::window_scene(&style, &UiState::demo_defaults());
     assert!(scene.regions.len() > 20, "{} regions", scene.regions.len());
 
     let button = scene
@@ -126,27 +127,32 @@ fn window_scene_has_hit_regions() {
 }
 
 #[test]
-fn controls_scene_covers_all_button_states() {
+fn controls_scene_covers_the_reference_demo_controls() {
     let style = VisualStyle::from_file(fixture("aero-26100.msstyles")).expect("parse aero");
-    let scene = studio_core::render::controls_scene(&style);
-    for expected in ["NORMAL", "HOT", "PRESSED", "DISABLED"] {
+    let scene = studio_core::render::controls_scene(&style, &UiState::demo_defaults());
+    // The reference Control Demo (msstyleEditor) has push/radio/check/edit/combo,
+    // group box + spinner, progress bars, listbox, listview, treeview,
+    // trackbar, scrollbars, tabs, menu and status bar.
+    for id in [
+        "btn_standard", "btn_disabled", "radio_unset", "chk_tristate", "edit_normal",
+        "combo_editable", "spin_up", "prog_error", "listbox_0", "listview_0",
+        "treeview_glyph_0", "trackbar", "scrollbar_v_thumb", "tabs_1", "menu_0",
+    ] {
         assert!(
-            scene
-                .regions
-                .iter()
-                .any(|r| r.class == "Button" && r.part_name == "PUSHBUTTON" && r.state_name == expected),
-            "missing PUSHBUTTON state {expected}"
+            scene.regions.iter().any(|r| r.widget.as_ref().map(|w| w.id == id).unwrap_or(false)),
+            "missing widget {id}"
         );
     }
-    assert!(scene.texts.len() >= scene.regions.len());
+    assert!(scene.texts.len() > 20, "{} texts", scene.texts.len());
 }
 
 #[test]
 fn all_fixtures_render_both_scenes() {
     for name in ["aero-26100.msstyles", "MaoyuNing.msstyles", "w7_aero.msstyles"] {
         let style = VisualStyle::from_file(fixture(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let window = studio_core::render::window_scene(&style);
-        let controls = studio_core::render::controls_scene(&style);
+        let ui = UiState::demo_defaults();
+        let window = studio_core::render::window_scene(&style, &ui);
+        let controls = studio_core::render::controls_scene(&style, &ui);
         assert!(window.regions.len() > 20, "{name}: window regions");
         assert!(controls.regions.len() > 15, "{name}: controls regions");
         // Encoding must round-trip (the UI receives PNG data).

@@ -11,7 +11,7 @@
       <div class="brand">
         <span class="dot"></span>
         <strong>msstyles studio</strong>
-        <span class="tag">M1 · 只读预览</span>
+        <span class="tag">M2 · 控件预览</span>
       </div>
       <div class="open-row">
         <input id="path" type="text" spellcheck="false" placeholder="C:\Windows\Resources\Themes\aero\aero.msstyles" />
@@ -24,9 +24,10 @@
       <section class="stage-pane">
         <div class="stage-toolbar">
           <div class="scene-tabs" role="tablist">
-            <button class="scene-tab active" data-scene="window">窗口</button>
             <button class="scene-tab" data-scene="controls">控件</button>
+            <button class="scene-tab" data-scene="window">窗口</button>
           </div>
+          <div class="keys"><kbd>E</kbd> 检查元素 · <kbd>Esc</kbd> 退出 · 点击按 Windows 逻辑操作</div>
           <div id="stage-info" class="stage-info">未打开主题</div>
         </div>
         <div class="stage-wrap" id="stage-wrap">
@@ -42,11 +43,10 @@
 
       <aside class="inspector">
         <div class="inspector-head">
-          <div>
-            <div class="eyebrow">Inspector</div>
-            <div id="sel-title" class="sel-title">未选中元素</div>
-            <div id="sel-sub" class="sel-sub">在预览里悬停高亮，点击选中</div>
-          </div>
+          <div class="eyebrow">Inspector</div>
+          <div id="sel-title" class="sel-title">未选中元素</div>
+          <div id="sel-sub" class="sel-sub">悬停高亮；点击按控件逻辑操作；按 E 查看全部样式</div>
+          <div id="states" class="states hidden"></div>
         </div>
         <div id="props" class="props"></div>
       </aside>

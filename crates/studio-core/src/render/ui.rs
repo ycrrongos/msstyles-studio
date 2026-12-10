@@ -1,0 +1,476 @@
+//! Interactive preview state: hover / press / toggle / tabs / scrollbars / menus.
+//!
+//! The preview is a raster image, so the widget state machine lives in core and
+//! the UI only forwards pointer and key events. Rendering reads this state to
+//! pick part states exactly like Windows does: hover → HOT, press → PRESSED,
+//! checked → CHECKED*, disabled → *DISABLED, focus → FOCUSED.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::color::Rect;
+use crate::render::scene::Region;
+
+/// What a click on this region does, following the Win32 control semantics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Push button, caption button, toolbar button: visual press only.
+    Press,
+    /// Checkbox: toggles between unchecked/checked.
+    Toggle,
+    /// Tri-state checkbox: unchecked → checked → mixed → unchecked.
+    ToggleTri,
+    /// Radio button; `group` links the options.
+    Radio { group: String },
+    /// Tab control: selects the tab with this index.
+    Tab { index: usize },
+    /// Combo box: open/close the drop-down list.
+    ComboToggle,
+    /// Item in an open combo list.
+    ComboSelect { index: usize },
+    /// Listbox / listview row.
+    ListSelect { index: usize },
+    /// Treeview glyph: expand/collapse `node`.
+    TreeExpand { node: usize },
+    /// Treeview row: select it.
+    TreeSelect { node: usize },
+    /// Scrollbar arrow: scroll by one line.
+    ScrollLine { delta: i32 },
+    /// Scrollbar track (page area).
+    ScrollPage { delta: i32 },
+    /// Scrollbar thumb: start dragging.
+    ScrollThumb,
+    /// Trackbar: set the value from the pointer position and drag.
+    TrackSet,
+    /// Edit control: take focus.
+    Focus,
+    /// Menu bar item: open the drop-down.
+    MenuOpen { index: usize },
+    /// Item of an open menu.
+    MenuItem { index: usize },
+    /// Up/down spinner button.
+    Spin { delta: i32 },
+}
+
+/// A region that behaves like a control.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Widget {
+    pub id: String,
+    pub action: Action,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drag {
+    ScrollThumb { start_y: i32, start_value: f32 },
+    TrackThumb { start_x: i32, start_value: f32 },
+}
+
+#[derive(Debug)]
+pub struct UiState {
+    hover: Option<String>,
+    pressed: Option<String>,
+    selected: Option<String>,
+    checked: BTreeMap<String, bool>,
+    tri: BTreeMap<String, u8>,
+    radio: BTreeMap<String, String>,
+    tab: usize,
+    combo_open: Option<String>,
+    combo_value: BTreeMap<String, usize>,
+    list_selected: BTreeMap<String, usize>,
+    tree_selected: Option<String>,
+    tree_expanded: BTreeSet<usize>,
+    scroll: BTreeMap<String, f32>,
+    track: BTreeMap<String, f32>,
+    spin: BTreeMap<String, i32>,
+    edit_focus: Option<String>,
+    inspect: Option<String>,
+    forced_state: Option<i32>,
+    drag: Option<(String, Drag)>,
+    menu_open: Option<usize>,
+    menu_hover: Option<usize>,
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        UiState {
+            hover: None,
+            pressed: None,
+            selected: None,
+            checked: BTreeMap::new(),
+            tri: BTreeMap::new(),
+            radio: BTreeMap::new(),
+            tab: 0,
+            combo_open: None,
+            combo_value: BTreeMap::new(),
+            list_selected: BTreeMap::new(),
+            tree_selected: None,
+            tree_expanded: BTreeSet::new(),
+            scroll: BTreeMap::new(),
+            track: BTreeMap::new(),
+            spin: BTreeMap::new(),
+            edit_focus: None,
+            inspect: None,
+            forced_state: None,
+            drag: None,
+            menu_open: None,
+            menu_hover: None,
+        }
+    }
+}
+
+impl UiState {
+    /// Defaults mirroring the reference Control Demo: one radio checked, one
+    /// checkbox checked, tri-state boxes mixed, a tree node expanded, etc.
+    pub fn demo_defaults() -> Self {
+        let mut ui = UiState::default();
+        ui.checked.insert("chk_checked".into(), true);
+        ui.checked.insert("chk_checked_disabled".into(), true);
+        ui.tri.insert("chk_tristate".into(), 2);
+        ui.tri.insert("chk_tristate_disabled".into(), 2);
+        ui.radio.insert("radios".into(), "radio_set".into());
+        ui.tree_expanded.insert(0);
+        ui.tree_expanded.insert(2);
+        ui.combo_value.insert("combo_editable".into(), 0);
+        ui.combo_value.insert("combo_list".into(), 0);
+        ui.combo_value.insert("combo_simple".into(), 0);
+        ui.list_selected.insert("listbox".into(), 1);
+        ui.list_selected.insert("listview".into(), 0);
+        ui.scroll.insert("scrollbar_v".into(), 0.35);
+        ui.scroll.insert("scrollbar_h".into(), 0.35);
+        ui.track.insert("trackbar".into(), 0.4);
+        ui
+    }
+
+    pub fn hover(&self) -> Option<&str> {
+        self.hover.as_deref()
+    }
+
+    pub fn selected(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    pub fn inspecting(&self) -> Option<&str> {
+        self.inspect.as_deref()
+    }
+
+    pub fn forced_state(&self) -> Option<i32> {
+        self.forced_state
+    }
+
+    pub fn tab_index(&self) -> usize {
+        self.tab
+    }
+
+    pub fn is_hover(&self, id: &str) -> bool {
+        self.hover.as_deref() == Some(id)
+    }
+
+    pub fn is_pressed(&self, id: &str) -> bool {
+        self.pressed.as_deref() == Some(id)
+    }
+
+    pub fn is_checked(&self, id: &str) -> bool {
+        self.checked.get(id).copied().unwrap_or(false)
+    }
+
+    pub fn tri_state(&self, id: &str) -> u8 {
+        self.tri.get(id).copied().unwrap_or(0)
+    }
+
+    pub fn radio_selected(&self, group: &str, id: &str) -> bool {
+        self.radio.get(group).map(|v| v == id).unwrap_or(false)
+    }
+
+    pub fn combo_value(&self, id: &str) -> usize {
+        self.combo_value.get(id).copied().unwrap_or(0)
+    }
+
+    pub fn combo_is_open(&self, id: &str) -> bool {
+        self.combo_open.as_deref() == Some(id)
+    }
+
+    pub fn list_selected(&self, id: &str) -> Option<usize> {
+        self.list_selected.get(id).copied()
+    }
+
+    pub fn tree_selected(&self, id: &str) -> bool {
+        self.tree_selected.as_deref() == Some(id)
+    }
+
+    pub fn tree_is_expanded(&self, node: usize) -> bool {
+        self.tree_expanded.contains(&node)
+    }
+
+    pub fn scroll_value(&self, id: &str) -> f32 {
+        self.scroll.get(id).copied().unwrap_or(0.0)
+    }
+
+    pub fn track_value(&self, id: &str) -> f32 {
+        self.track.get(id).copied().unwrap_or(0.4)
+    }
+
+    pub fn spin_value(&self, id: &str) -> i32 {
+        self.spin.get(id).copied().unwrap_or(0)
+    }
+
+    pub fn edit_is_focused(&self, id: &str) -> bool {
+        self.edit_focus.as_deref() == Some(id)
+    }
+
+    pub fn menu_open(&self) -> Option<usize> {
+        self.menu_open
+    }
+
+    pub fn menu_hover(&self) -> Option<usize> {
+        self.menu_hover
+    }
+
+    /// State override while inspecting (lets the user preview every style of a
+    /// part without changing the widget's interactive state).
+    pub fn state_for(&self, id: &str, default_state: i32) -> i32 {
+        if self.inspect.as_deref() == Some(id) {
+            if let Some(forced) = self.forced_state {
+                return forced;
+            }
+        }
+        default_state
+    }
+
+    pub fn open_inspect(&mut self, widget: &str) -> bool {
+        if self.inspect.as_deref() == Some(widget) {
+            self.inspect = None;
+            self.forced_state = None;
+        } else {
+            self.inspect = Some(widget.to_string());
+            self.forced_state = None;
+        }
+        true
+    }
+
+    pub fn close_inspect(&mut self) -> bool {
+        let had = self.inspect.is_some();
+        self.inspect = None;
+        self.forced_state = None;
+        had
+    }
+
+    pub fn select_state(&mut self, state: i32) -> bool {
+        if self.inspect.is_some() {
+            self.forced_state = Some(state);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn reset(&mut self) {
+        let inspect = self.inspect.clone();
+        *self = UiState::demo_defaults();
+        self.inspect = inspect;
+    }
+
+    /// Pointer moved. Returns true when a redraw is needed.
+    pub fn on_move(&mut self, region: Option<&Region>, x: i32, y: i32) -> bool {
+        let id = region.and_then(|r| r.widget.as_ref()).map(|w| w.id.clone());
+        let mut changed = id != self.hover;
+        self.hover = id;
+
+        if let Some((drag_id, drag)) = self.drag.clone() {
+            match drag {
+                Drag::ScrollThumb { start_y, start_value } => {
+                    let value = (start_value + (y - start_y) as f32 / 220.0).clamp(0.0, 1.0);
+                    self.scroll.insert(drag_id, value);
+                    changed = true;
+                }
+                Drag::TrackThumb { start_x, start_value } => {
+                    let value = (start_value + (x - start_x) as f32 / 200.0).clamp(0.0, 1.0);
+                    self.track.insert(drag_id, value);
+                    changed = true;
+                }
+            }
+        }
+
+        if self.menu_open.is_some() {
+            let hover_item = region.and_then(|r| match &r.widget {
+                Some(w) => match w.action {
+                    Action::MenuItem { index } => Some(index),
+                    _ => None,
+                },
+                None => None,
+            });
+            if hover_item != self.menu_hover {
+                self.menu_hover = hover_item;
+                changed = true;
+            }
+            // Windows switches the open menu when hovering another menu bar item.
+            if let Some(widget) = region.and_then(|r| r.widget.as_ref()) {
+                if let Action::MenuOpen { index } = widget.action {
+                    if self.menu_open != Some(index) {
+                        self.menu_open = Some(index);
+                        self.menu_hover = None;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// Pointer button released. Returns true when a redraw is needed.
+    pub fn on_up(&mut self, region: Option<&Region>, x: i32, y: i32) -> bool {
+        let released = self.pressed.take();
+        self.drag = None;
+
+        let Some(region) = region else {
+            return released.is_some();
+        };
+        let Some(widget) = &region.widget else {
+            return released.is_some();
+        };
+        // A click only fires when press and release hit the same widget, which
+        // is what Win32 buttons do.
+        if released.as_deref() != Some(widget.id.as_str()) {
+            return released.is_some();
+        }
+        self.selected = Some(widget.id.clone());
+        self.apply(&widget.action, region, x, y);
+        true
+    }
+
+    /// Pointer button pressed.
+    pub fn on_down(&mut self, region: Option<&Region>, x: i32, y: i32) -> bool {
+        let Some(region) = region else {
+            self.pressed = None;
+            return true;
+        };
+        let Some(widget) = &region.widget else {
+            self.pressed = None;
+            return true;
+        };
+        self.pressed = Some(widget.id.clone());
+        self.selected = Some(widget.id.clone());
+        match widget.action {
+            Action::ScrollThumb => {
+                self.drag = Some((
+                    widget.id.clone(),
+                    Drag::ScrollThumb {
+                        start_y: y,
+                        start_value: self.scroll_value(&widget.id),
+                    },
+                ));
+            }
+            Action::TrackSet => {
+                self.drag = Some((
+                    widget.id.clone(),
+                    Drag::TrackThumb {
+                        start_x: x,
+                        start_value: self.track_value(&widget.id),
+                    },
+                ));
+                self.set_track_from_pointer(&widget.id, region.rect, x);
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn set_track_from_pointer(&mut self, id: &str, rect: Rect, x: i32) {
+        let width = (rect.width() - 16).max(1) as f32;
+        let value = ((x - rect.left - 8) as f32 / width).clamp(0.0, 1.0);
+        self.track.insert(id.to_string(), value);
+    }
+
+    fn apply(&mut self, action: &Action, region: &Region, x: i32, _y: i32) {
+        let widget_id = region.widget.as_ref().map(|w| w.id.clone()).unwrap_or_default();
+        match action {
+            Action::Press => {}
+            Action::Toggle => {
+                let value = !self.is_checked(&widget_id);
+                self.checked.insert(widget_id, value);
+            }
+            Action::ToggleTri => {
+                let next = match self.tri_state(&widget_id) {
+                    0 => 1,
+                    1 => 2,
+                    _ => 0,
+                };
+                self.tri.insert(widget_id, next);
+            }
+            Action::Radio { group } => {
+                self.radio.insert(group.clone(), widget_id);
+            }
+            Action::Tab { index } => self.tab = *index,
+            Action::ComboToggle => {
+                self.combo_open = if self.combo_open.as_deref() == Some(widget_id.as_str()) {
+                    None
+                } else {
+                    Some(widget_id)
+                };
+            }
+            Action::ComboSelect { index } => {
+                self.combo_value.insert(widget_id, *index);
+                self.combo_open = None;
+            }
+            Action::ListSelect { index } => {
+                self.list_selected.insert(widget_id, *index);
+            }
+            Action::TreeExpand { node } => {
+                if !self.tree_expanded.remove(node) {
+                    self.tree_expanded.insert(*node);
+                }
+            }
+            Action::TreeSelect { .. } => {
+                self.tree_selected = Some(widget_id);
+            }
+            Action::ScrollLine { delta } => {
+                let value = (self.scroll_value(&widget_id) + *delta as f32 * 0.04).clamp(0.0, 1.0);
+                self.scroll.insert(widget_id, value);
+            }
+            Action::ScrollPage { delta } => {
+                let value = (self.scroll_value(&widget_id) + *delta as f32 * 0.2).clamp(0.0, 1.0);
+                self.scroll.insert(widget_id, value);
+            }
+            Action::ScrollThumb => {}
+            Action::TrackSet => {
+                self.set_track_from_pointer(&widget_id, region.rect, x);
+            }
+            Action::Focus => {
+                self.edit_focus = Some(widget_id);
+            }
+            Action::MenuOpen { index } => {
+                self.menu_open = if self.menu_open == Some(*index) { None } else { Some(*index) };
+                self.menu_hover = None;
+            }
+            Action::MenuItem { .. } => {
+                self.menu_open = None;
+                self.menu_hover = None;
+            }
+            Action::Spin { delta } => {
+                let value = (self.spin_value(&widget_id) + delta).clamp(0, 100);
+                self.spin.insert(widget_id, value);
+            }
+        }
+    }
+
+    /// Keyboard: E toggles the inspector for the hovered/selected widget,
+    /// Escape closes menus and the inspector.
+    pub fn on_key(&mut self, key: &str) -> bool {
+        match key {
+            "e" | "E" => {
+                if let Some(widget) = self.hover.clone().or_else(|| self.selected.clone()) {
+                    return self.open_inspect(&widget);
+                }
+                false
+            }
+            "Escape" => {
+                let mut changed = self.close_inspect();
+                if self.menu_open.is_some() {
+                    self.menu_open = None;
+                    self.menu_hover = None;
+                    changed = true;
+                }
+                changed
+            }
+            _ => false,
+        }
+    }
+}

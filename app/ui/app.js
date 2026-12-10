@@ -1,16 +1,14 @@
-// msstyles studio — 预览前端。
-// 数据全部来自 Rust：preview 返回一张 PNG（data URL）+ 命中区域 + 文字项，
-// 点击/悬停只做坐标命中，不在前端重新解释主题。
+// msstyles studio — 交互式控件预览。
 //
-// 同一份 UI 跑两种壳：Tauri（window.__TAURI__.core.invoke）与
-// `studio serve` 的本地 HTTP 模式（fetch /api/<command>）。
+// Rust 负责绘制与控件状态机：每次鼠标/键盘事件都发回服务端，服务端重绘并返回
+// 新 PNG + 命中区域 + （按 E 后）Inspector 数据。这里只做坐标换算、文字叠加和面板渲染。
 
 const tauriInvoke = window.__TAURI__?.core?.invoke || null;
 
 async function call(command, args = {}) {
   if (tauriInvoke) return tauriInvoke(command, args);
-  // Tauri command names map to the HTTP endpoints of `studio serve`.
-  const endpoint = command === "open_style" ? "open" : command;
+  // Tauri 命令名映射到 `studio serve` 的 HTTP 端点。
+  const endpoint = command === "open_style" ? "open" : command === "ui_event" ? "ui" : command;
   const query = new URLSearchParams(args).toString();
   const response = await fetch(`/api/${endpoint}${query ? "?" + query : ""}`);
   const text = await response.text();
@@ -22,9 +20,11 @@ const el = (id) => document.getElementById(id);
 
 const state = {
   summary: null,
-  scene: "window",
+  scene: "controls",
   payload: null,
   selected: null,
+  inspect: null,
+  loadPropsAfterUp: false,
 };
 
 function toast(message) {
@@ -34,54 +34,111 @@ function toast(message) {
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => {
     if (state.payload) hint.classList.add("hidden");
-  }, 2600);
+  }, 3200);
 }
+
+// --- event queue -----------------------------------------------------------
+//
+// Events must never overtake each other (a mouse-up has to see its mouse-down),
+// so one worker processes them in order. Moves are coalesced: only the newest
+// pending move is kept, which keeps dragging smooth without flooding the server.
+
+const eventQueue = [];
+let draining = false;
+
+function sendEvent(event, x, y, extra = {}) {
+  if (event === "move") {
+    if (eventQueue.some((item) => item.event === "move")) return;
+  }
+  eventQueue.push({ event, x, y, extra });
+  if (!draining) {
+    draining = true;
+    void drainEvents();
+  }
+}
+
+async function drainEvents() {
+  while (eventQueue.length > 0) {
+    const item = eventQueue.shift();
+    try {
+      const text = await call("ui_event", { event: item.event, x: item.x, y: item.y, ...item.extra });
+      applyPayload(JSON.parse(text));
+    } catch (error) {
+      toast(String(error));
+    }
+  }
+  draining = false;
+}
+
+// --- data flow -------------------------------------------------------------
 
 async function openStyle(path) {
   try {
     const summary = JSON.parse(await call("open_style", { path }));
     state.summary = summary;
     state.selected = null;
+    state.inspect = null;
     el("path").value = summary.path;
     el("status-file").textContent = summary.path;
     const s = summary.stats;
     el("status-stats").textContent =
       `${summary.platform} · ${s.classes} 类 · ${s.parts} 部件 · ${s.states} 状态 · ${s.properties} 属性 · ${s.colors} 颜色 · ${s.uniqueImages} 图`;
-    el("stage-info").textContent = `${summary.platform} · ${s.properties} 条属性`;
     resetInspector();
-    await loadScene(state.scene);
+    const data = JSON.parse(await call("preview", {}));
+    applyPayload(data);
   } catch (error) {
     toast(String(error));
   }
 }
 
-async function loadScene(scene) {
-  state.scene = scene;
-  document.querySelectorAll(".scene-tab").forEach((tab) => {
-    tab.classList.toggle("active", tab.dataset.scene === scene);
-  });
-  if (!state.summary) return;
-  try {
-    const payload = JSON.parse(await call("preview", { scene }));
-    state.payload = payload;
-    state.selected = null;
-    resetInspector();
-
-    const img = el("canvas");
-    img.src = payload.png;
-    img.width = payload.width;
-    img.height = payload.height;
-    el("stage").style.width = payload.width + "px";
-    el("stage").style.height = payload.height + "px";
-    el("hint").classList.add("hidden");
-    renderTexts(payload.texts || []);
-    el("hover").classList.add("hidden");
-    el("selection").classList.add("hidden");
-    el("stage-info").textContent =
-      `${state.summary.platform} · ${payload.regions.length} 个可点元素 · ${payload.texts.length} 段文字`;
-  } catch (error) {
-    toast(String(error));
+function applyPayload(data) {
+  if (data.preview) {
+    state.payload = data.preview;
+    renderCanvas(data.preview);
+    updateStageInfo();
   }
+  state.inspect = data.inspect || null;
+  if (data.scene && data.scene !== state.scene) {
+    state.scene = data.scene;
+    syncSceneTabs();
+  }
+
+  if (state.inspect) {
+    const region = regionForWidget(state.inspect.widget);
+    if (region) {
+      state.selected = region;
+      placeBox(el("selection"), region);
+    }
+    renderInspect(state.inspect);
+  } else if (state.selected) {
+    const region = findRegion(state.selected);
+    if (region) {
+      state.selected = region;
+      placeBox(el("selection"), region);
+    }
+    el("states").classList.add("hidden");
+    el("sel-title").textContent = `${state.selected.class}.${state.selected.partName}`;
+    el("sel-sub").textContent = describe(state.selected);
+    if (state.loadPropsAfterUp) {
+      state.loadPropsAfterUp = false;
+      loadProps(state.selected);
+    }
+  } else {
+    el("selection").classList.add("hidden");
+  }
+}
+
+// --- canvas ----------------------------------------------------------------
+
+function renderCanvas(preview) {
+  const img = el("canvas");
+  img.src = preview.png;
+  img.width = preview.width;
+  img.height = preview.height;
+  el("stage").style.width = preview.width + "px";
+  el("stage").style.height = preview.height + "px";
+  el("hint").classList.add("hidden");
+  renderTexts(preview.texts || []);
 }
 
 function renderTexts(texts) {
@@ -104,16 +161,23 @@ function renderTexts(texts) {
   }
 }
 
+function updateStageInfo() {
+  if (!state.summary || !state.payload) return;
+  el("stage-info").textContent =
+    `${state.summary.platform} · ${state.payload.regions.length} 个可点元素 · ${state.payload.texts.length} 段文字`;
+}
+
+// --- hit testing -----------------------------------------------------------
+
 function canvasPoint(event) {
   const img = el("canvas");
   const rect = img.getBoundingClientRect();
   if (!state.payload || rect.width === 0) return null;
   const x = ((event.clientX - rect.left) / rect.width) * state.payload.width;
   const y = ((event.clientY - rect.top) / rect.height) * state.payload.height;
-  return { x, y };
+  return { x: Math.round(x), y: Math.round(y) };
 }
 
-// Topmost region wins: the Rust renderer appends in paint order.
 function regionAt(x, y) {
   if (!state.payload) return null;
   const regions = state.payload.regions;
@@ -124,6 +188,24 @@ function regionAt(x, y) {
   return null;
 }
 
+function regionForWidget(widgetId) {
+  if (!state.payload || !widgetId) return null;
+  return state.payload.regions.find((r) => r.widget === widgetId) || null;
+}
+
+function findRegion(previous) {
+  if (!state.payload) return null;
+  if (previous.widget) {
+    const byWidget = regionForWidget(previous.widget);
+    if (byWidget) return byWidget;
+  }
+  return (
+    state.payload.regions.find(
+      (r) => r.class === previous.class && r.part === previous.part && r.state === previous.state
+    ) || previous
+  );
+}
+
 function placeBox(box, region) {
   box.style.left = region.x + "px";
   box.style.top = region.y + "px";
@@ -132,38 +214,48 @@ function placeBox(box, region) {
   box.classList.remove("hidden");
 }
 
-function label(region) {
+function describe(region) {
   const stateName = region.stateName && region.stateName !== "State 0" ? region.stateName : `state ${region.state}`;
-  return `${region.class}.${region.partName} · ${stateName}`;
+  const widget = region.widget ? ` · ${region.widget}` : "";
+  return `${region.class}.${region.partName} · ${stateName}${widget} · part ${region.part} / state ${region.state}`;
 }
 
-async function selectRegion(region) {
-  state.selected = region;
-  placeBox(el("selection"), region);
-  el("sel-title").textContent = `${region.class}.${region.partName}`;
-  el("sel-sub").textContent = `${label(region)} · part ${region.part} / state ${region.state}`;
-  try {
-    const data = JSON.parse(
-      await call("props", { class: region.class, part: region.part, stateId: region.state })
-    );
-    renderProps(data.properties);
-  } catch (error) {
-    el("props").innerHTML = `<div class="empty">${escapeHtml(String(error))}</div>`;
-  }
-}
+// --- inspector -------------------------------------------------------------
 
 function resetInspector() {
   el("sel-title").textContent = "未选中元素";
-  el("sel-sub").textContent = "在预览里悬停高亮，点击选中";
+  el("sel-sub").textContent = "悬停高亮；点击按控件逻辑操作；按 E 查看全部样式";
+  el("states").classList.add("hidden");
+  el("states").innerHTML = "";
   el("props").innerHTML =
-    '<div class="empty">选择一个元素后，这里显示它的全部属性；来源标记表示值来自当前状态、部件状态 0，还是类的 Common 属性。</div>';
+    '<div class="empty">点击预览里的控件，按 Windows 逻辑操作（勾选、切页、拖滚动条…）。<br />光标停在某个控件上按 <b>E</b>，右侧会列出它的全部状态样式，点状态即可预览。</div>';
   el("selection").classList.add("hidden");
+}
+
+function renderInspect(inspect) {
+  el("sel-title").textContent = `${inspect.class}.${inspect.partName}`;
+  const current = inspect.states.find((s) => s.id === inspect.state);
+  el("sel-sub").textContent =
+    `${inspect.widget} · 当前样式 ${current ? current.name : inspect.state} (#${inspect.state}) · part ${inspect.part}`;
+
+  const box = el("states");
+  box.innerHTML = "";
+  for (const st of inspect.states) {
+    const chip = document.createElement("button");
+    chip.className = "chip" + (st.current ? " current" : "");
+    chip.textContent = st.name;
+    chip.title = `预览 ${st.name} (#${st.id})`;
+    chip.addEventListener("click", () => sendEvent("state", -1, -1, { state: st.id }));
+    box.appendChild(chip);
+  }
+  box.classList.remove("hidden");
+  renderProps(inspect.properties);
 }
 
 function renderProps(properties) {
   const box = el("props");
   if (!properties || properties.length === 0) {
-    box.innerHTML = '<div class="empty">这个部件在当前状态没有任何属性。</div>';
+    box.innerHTML = '<div class="empty">这个部件在当前状态没有属性。</div>';
     return;
   }
   box.innerHTML = "";
@@ -182,10 +274,29 @@ function renderProps(properties) {
   }
 }
 
+async function loadProps(region) {
+  try {
+    const data = JSON.parse(
+      await call("props", { class: region.class, part: region.part, stateId: region.state })
+    );
+    renderProps(data.properties);
+  } catch (error) {
+    el("props").innerHTML = `<div class="empty">${escapeHtml(String(error))}</div>`;
+  }
+}
+
 function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[c]);
+}
+
+// --- events ----------------------------------------------------------------
+
+function syncSceneTabs() {
+  document.querySelectorAll(".scene-tab").forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.scene === state.scene);
+  });
 }
 
 function bind() {
@@ -197,7 +308,12 @@ function bind() {
     if (event.key === "Enter") el("open").click();
   });
   document.querySelectorAll(".scene-tab").forEach((tab) => {
-    tab.addEventListener("click", () => loadScene(tab.dataset.scene));
+    tab.addEventListener("click", () => {
+      if (!state.summary) return;
+      state.selected = null;
+      resetInspector();
+      sendEvent("scene", -1, -1, { scene: tab.dataset.scene });
+    });
   });
 
   const stage = el("stage");
@@ -207,26 +323,52 @@ function bind() {
     const region = regionAt(point.x, point.y);
     if (region) {
       placeBox(el("hover"), region);
-      el("status-hover").textContent = label(region);
+      el("status-hover").textContent = describe(region);
     } else {
       el("hover").classList.add("hidden");
       el("status-hover").textContent = "";
     }
+    sendEvent("move", point.x, point.y);
   });
   stage.addEventListener("mouseleave", () => {
     el("hover").classList.add("hidden");
     el("status-hover").textContent = "";
+    sendEvent("leave", -1, -1);
   });
-  stage.addEventListener("click", (event) => {
+
+  stage.addEventListener("mousedown", (event) => {
     const point = canvasPoint(event);
     if (!point) return;
     const region = regionAt(point.x, point.y);
-    if (region) selectRegion(region);
+    state.selected = region;
+    if (region) placeBox(el("selection"), region);
+    sendEvent("down", point.x, point.y);
+    event.preventDefault();
+  });
+
+  stage.addEventListener("mouseup", (event) => {
+    const point = canvasPoint(event);
+    if (!point) return;
+    state.loadPropsAfterUp = true;
+    sendEvent("up", point.x, point.y);
+  });
+
+  window.addEventListener("keydown", (event) => {
+    if (event.target && event.target.tagName === "INPUT") return;
+    if (event.key === "e" || event.key === "E") {
+      event.preventDefault();
+      sendEvent("key", -1, -1, { key: "e" });
+    } else if (event.key === "Escape") {
+      state.selected = null;
+      resetInspector();
+      sendEvent("key", -1, -1, { key: "Escape" });
+    }
   });
 }
 
 async function boot() {
   bind();
+  syncSceneTabs();
   if (!tauriInvoke && location.protocol === "file:") {
     toast("请用 cargo run 或 studio serve 启动，而不是直接打开 index.html");
     return;

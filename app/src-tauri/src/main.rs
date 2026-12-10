@@ -11,6 +11,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             api::open_style,
             api::preview,
+            api::ui_event,
             api::props,
             api::samples
         ])

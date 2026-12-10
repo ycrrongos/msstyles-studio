@@ -45,7 +45,7 @@ pub fn preview_json(scene: &Scene) -> Result<String, String> {
         }
         let _ = write!(
             out,
-            "{{\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"class\":{},\"part\":{},\"partName\":{},\"state\":{},\"stateName\":{},\"propCount\":{}}}",
+            "{{\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"class\":{},\"part\":{},\"partName\":{},\"state\":{},\"stateName\":{},\"widget\":{},\"propCount\":{}}}",
             region.rect.left,
             region.rect.top,
             region.rect.width(),
@@ -55,6 +55,7 @@ pub fn preview_json(scene: &Scene) -> Result<String, String> {
             json_str(&region.part_name),
             region.state,
             json_str(&region.state_name),
+            json_str(region.widget.as_ref().map(|w| w.id.as_str()).unwrap_or("")),
             region.props.len()
         );
     }
@@ -87,9 +88,17 @@ pub fn preview_json(scene: &Scene) -> Result<String, String> {
 }
 
 pub fn props_json(style: &VisualStyle, class: &str, part: i32, state_id: i32) -> String {
+    format!(
+        "{{\"properties\":{}}}",
+        props_array(style, class, part, state_id)
+    )
+}
+
+/// Just the array, so the inspector payload can embed it.
+pub fn props_array(style: &VisualStyle, class: &str, part: i32, state_id: i32) -> String {
     let tables = Tables::load();
     let props = style.effective_props(class, part, state_id);
-    let mut out = String::from("{\"properties\":[");
+    let mut out = String::from("[");
     for (i, (prop, source)) in props.iter().enumerate() {
         if i > 0 {
             out.push(',');
@@ -108,7 +117,7 @@ pub fn props_json(style: &VisualStyle, class: &str, part: i32, state_id: i32) ->
             json_str(source.as_str()),
         );
     }
-    out.push_str("]}");
+    out.push(']');
     out
 }
 
