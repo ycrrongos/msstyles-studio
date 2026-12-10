@@ -18,4 +18,5 @@ if (-not (Test-Path $exe)) {
 $args = @('serve', '--port', $Port)
 if ($File) { $args += $File }
 Write-Host "starting http://127.0.0.1:$Port/"
-& $exe @args
+Push-Location $root
+try { & $exe @args } finally { Pop-Location }
