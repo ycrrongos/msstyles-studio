@@ -100,6 +100,11 @@ impl<'a> Ctx<'a> {
             .draw_widget(self.style, class, part_id, state_id, rect, widget)
     }
 
+    /// Draws a DWMWindow atlas part as a nine-slice frame piece, no hit region.
+    fn paint_atlas(&mut self, part_id: i32, rect: Rect, margins: Margins) -> bool {
+        self.scene
+            .paint_atlas_nine(self.style, "DWMWindow", part_id, 1, rect, margins)
+    }
     /// Draws a decorative part with an explicit sizing override, no hit region.
     fn paint_sizing(
         &mut self,
@@ -255,6 +260,16 @@ fn toolbar_extra(c: &mut Ctx, ui: &UiState, x: i32, toolbar: Rect) {
     c.draw_state("Toolbar", 2, state, rect, widget);
     c.glyph_fallback("Toolbar", 2, state, rect, 1);
 }
+fn atlas_size(style: &VisualStyle, part: i32) -> Option<(i32, i32)> {
+    match style
+        .effective_prop_map("DWMWindow", part, 1)
+        .get(&crate::render::scene::ids::ATLASRECT)
+        .map(|p| &p.value)
+    {
+        Some(PropValue::Rect(area)) => Some((area.width(), area.height())),
+        _ => None,
+    }
+}
 /// Draws the window frame + caption; returns the client rectangle.
 fn window_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
     if ui.frame_style() == FrameStyle::Modern && c.style.class_by_name("DWMWindow").is_some() {
@@ -397,6 +412,17 @@ fn window_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
 /// painted by DWM (not by a themed bitmap), so it uses the theme's text colour
 /// plus a neutral surface. Basic themes keep the classic `Window` frame instead.
 fn modern_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
+    // Windows 11 ignores the theme frame art and draws its own rounded frame;
+    // Win10/8 themes encode fake rounded corners in the DWMWindow atlas, so use
+    // the atlas composition there.
+    if c.style.platform == crate::platform::Platform::Win11 {
+        modern_chrome_rounded(c, win, title, ui)
+    } else {
+        modern_chrome_atlas(c, win, title, ui)
+    }
+}
+
+fn modern_chrome_rounded(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
     let metrics = crate::render::frame::metrics(c.style, ui.modern_preset());
     let radius = metrics.radius.max(0);
     let caption_h = metrics.caption_height.max(24);
@@ -404,7 +430,6 @@ fn modern_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
     let border = Color::rgb(0xc4, 0xc8, 0xcc);
     let surface = Color::rgb(0xff, 0xff, 0xff);
 
-    // Soft shadow behind the window (Windows 8+ DWM always draws one).
     if metrics.shadow {
         c.scene.canvas.fill_round_rect(
             Rect::new(win.left - 5, win.top - 3, win.right + 5, win.bottom + 9),
@@ -417,7 +442,9 @@ fn modern_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
     c.scene.canvas.fill_round_rect(inner, (radius - border_w).max(0), surface);
 
     let caption_bottom = inner.top + caption_h;
-    // Title text colour comes from DWMWindow.TOPFRAME(ACTIVE).
+    let client = Rect::new(inner.left, caption_bottom, inner.right, inner.bottom);
+    c.scene.canvas.fill_rect(client, Color::rgb(0xf0, 0xf0, 0xf0));
+
     let text_color = match c
         .style
         .effective_prop_map("DWMWindow", 46, 1)
@@ -437,7 +464,6 @@ fn modern_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
         Align::Left,
     );
 
-    // Caption buttons: DWMWindow atlas glyphs (96 DPI variants).
     let glyphs = [
         ("cap_min", 23, "DWMWindow.BUTTONMINGLYPH96"),
         ("cap_max", 19, "DWMWindow.BUTTONMAXGLYPH96"),
@@ -456,16 +482,115 @@ fn modern_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
             c.scene.canvas.fill_round_rect(rect, 4, bg);
         }
         let widget = c.widget(id, Action::Press, label);
-        // TRUESIZE draws the glyph centered in the button rect.
         c.draw_state("DWMWindow", *glyph_part, state, rect, widget);
     }
 
-    // Client area below the caption.
-    let client = Rect::new(inner.left, caption_bottom, inner.right, inner.bottom);
-    c.scene.canvas.fill_rect(client, Color::rgb(0xf0, 0xf0, 0xf0));
     client
 }
+fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
+    let metrics = crate::render::frame::metrics(c.style, ui.modern_preset());
+    let radius = metrics.radius.max(0);
+    let caption_h = metrics.caption_height.max(24);
+    let surface = Color::rgb(0xff, 0xff, 0xff);
 
+    let frame_top = atlas_size(c.style, 46).map(|(_, h)| h).unwrap_or(0);
+    let frame_bottom = atlas_size(c.style, 1).map(|(_, h)| h).unwrap_or(0);
+    let frame_left = atlas_size(c.style, 31).map(|(w, _)| w).unwrap_or(0);
+    let frame_right = atlas_size(c.style, 33).map(|(w, _)| w).unwrap_or(0);
+    let side_left = frame_left.max(1);
+    let side_right = frame_right.max(1);
+    let side_bottom = frame_bottom.max(1);
+
+    // Soft shadow behind the window (Windows 8+ DWM always draws one).
+    if metrics.shadow {
+        c.scene.canvas.fill_round_rect(
+            Rect::new(win.left - 5, win.top - 3, win.right + 5, win.bottom + 9),
+            radius + 5,
+            Color::rgba(0x00, 0x00, 0x00, 36),
+        );
+    }
+
+    // The theme's DWM frame atlas defines the border and any alpha-rounded
+    // corners; only the interior is filled here. Synthetic rounded borders are
+    // not drawn on top of it, otherwise the themed corners are covered.
+    let body = Rect::new(win.left + side_left, win.top, win.right - side_right, win.bottom - side_bottom);
+    c.scene.canvas.fill_rect(body, surface);
+    let caption_bottom = win.top + caption_h;
+    let client = Rect::new(body.left, caption_bottom, body.right, body.bottom);
+    c.scene.canvas.fill_rect(client, Color::rgb(0xf0, 0xf0, 0xf0));
+
+    if frame_top > 0 {
+        c.paint_atlas(
+            46,
+            Rect::new(win.left, win.top, win.right, win.top + frame_top),
+            Margins::new(2, 2, 0, 0),
+        );
+    }
+    if frame_bottom > 0 {
+        c.paint_atlas(
+            1,
+            Rect::new(win.left, win.bottom - frame_bottom, win.right, win.bottom),
+            Margins::new(2, 2, 0, 0),
+        );
+    }
+    if frame_left > 0 {
+        c.paint_atlas(
+            31,
+            Rect::new(win.left, win.top + frame_top, win.left + frame_left, win.bottom - frame_bottom),
+            Margins::new(0, 0, 2, 2),
+        );
+    }
+    if frame_right > 0 {
+        c.paint_atlas(
+            33,
+            Rect::new(win.right - frame_right, win.top + frame_top, win.right, win.bottom - frame_bottom),
+            Margins::new(0, 0, 2, 2),
+        );
+    }
+
+    // Title text colour comes from DWMWindow.TOPFRAME(ACTIVE).
+    let text_color = match c
+        .style
+        .effective_prop_map("DWMWindow", 46, 1)
+        .get(&crate::render::scene::ids::TEXTCOLOR)
+        .map(|p| &p.value)
+    {
+        Some(PropValue::Color(color)) => *color,
+        _ => Color::rgb(0x1a, 0x1a, 0x1a),
+    };
+    let title_top = win.top + (caption_h - 20) / 2;
+    c.text(
+        Rect::new(body.left + 14, title_top, body.right - metrics.button_w * 3 - 40, title_top + 20),
+        title,
+        text_color,
+        13,
+        false,
+        Align::Left,
+    );
+
+    let glyphs = [
+        ("cap_min", 23, "DWMWindow.BUTTONMINGLYPH96"),
+        ("cap_max", 19, "DWMWindow.BUTTONMAXGLYPH96"),
+        ("cap_close", 11, "DWMWindow.BUTTONCLOSEGLYPH96"),
+    ];
+    let button_w = metrics.button_w;
+    let button_h = metrics.button_h;
+    let gap = 2;
+    let button_top = win.top + (caption_h - button_h) / 2;
+    for (i, (id, glyph_part, label)) in glyphs.iter().enumerate() {
+        let right = win.right - side_right - (2 - i as i32) * (button_w + gap);
+        let rect = Rect::new(right - button_w, button_top, right, button_top + button_h);
+        let state = if ui.is_pressed(id) { 3 } else if ui.is_hover(id) { 2 } else { 1 };
+        if state >= 2 {
+            let bg = if state == 3 { Color::rgb(0xd6, 0xd6, 0xd6) } else { Color::rgb(0xe8, 0xe8, 0xe8) };
+            c.scene.canvas.fill_round_rect(rect, 4, bg);
+        }
+        let widget = c.widget(id, Action::Press, label);
+        c.draw_state("DWMWindow", *glyph_part, state, rect, widget);
+    }
+
+    client
+}
 // --- controls scene ---------------------------------------------------------
 
 const MENUS: [(&str, &[&str]); 4] = [
