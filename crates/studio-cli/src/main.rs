@@ -61,9 +61,11 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut file: Option<PathBuf> = None;
             let mut id: Option<i32> = None;
             let mut out: Option<PathBuf> = None;
+            let mut stream = false;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
+                    "--stream" => stream = true,
                     "--id" => {
                         i += 1;
                         id = Some(args.get(i).ok_or("--id 需要图片资源号")?.parse().map_err(|_| "--id 必须是数字")?);
@@ -81,12 +83,17 @@ fn run(args: &[String]) -> Result<(), String> {
             let id = id.ok_or("image 需要 --id <资源号>")?;
             let out = out.ok_or("image 需要 --out <out.png>")?;
             let style = VisualStyle::from_file(&file).map_err(|e| e.to_string())?;
-            let data = style.image(id).ok_or_else(|| format!("没有 IMAGE 资源 #{id}"))?;
+            let data = if stream {
+                style.stream(id).ok_or_else(|| format!("没有 STREAM 资源 #{id}"))?
+            } else {
+                style.image(id).ok_or_else(|| format!("没有 IMAGE 资源 #{id}"))?
+            };
             let bmp = studio_core::render::decode_png(data).map_err(|e| e.to_string())?;
             let png = studio_core::render::encode_png(&bmp).map_err(|e| e.to_string())?;
             std::fs::write(&out, png).map_err(|e| e.to_string())?;
             println!(
-                "IMAGE #{id}: {}×{}，已写出 {}（原始 {} B）",
+                "{} #{id}: {}×{}，已写出 {}（原始 {} B）",
+                if stream { "STREAM" } else { "IMAGE" },
                 bmp.width,
                 bmp.height,
                 out.display(),

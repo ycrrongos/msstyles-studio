@@ -380,6 +380,55 @@ impl Scene {
         self.push_region(style, class_name, part_id, state_id, rect, widget);
         true
     }
+    /// Draws an atlas part as a nine-slice piece (no hit region). Used to compose
+    /// the DWM window frame from `DWMWindow` TOP/LEFT/RIGHT/BOTTOM parts, which
+    /// themes use for thicker borders and alpha-rounded corners.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_atlas_nine(
+        &mut self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+        margins: Margins,
+    ) -> bool {
+        if rect.is_empty() {
+            return false;
+        }
+        let resolved = style.effective_prop_map(class_name, part_id, state_id);
+        let area = match resolved.get(&ids::ATLASRECT).map(|p| &p.value) {
+            Some(PropValue::Rect(area)) => *area,
+            _ => return false,
+        };
+        let atlas_id = match resolved.get(&ids::ATLASIMAGE).map(|p| &p.value) {
+            Some(PropValue::DiskStream(id)) => *id,
+            _ => match resolved.get(&ids::IMAGEATLAS).map(|p| &p.value) {
+                Some(PropValue::DiskStream(id)) => *id,
+                _ => return false,
+            },
+        };
+        let cache_key = -atlas_id;
+        if !self.image_cache.lock().unwrap().contains_key(&cache_key) {
+            let Some(data) = style.stream(atlas_id) else {
+                return false;
+            };
+            let Ok(bitmap) = decode_png(data) else {
+                return false;
+            };
+            self.image_cache.lock().unwrap().insert(cache_key, bitmap);
+        }
+        let alpha = int_of(resolved.get(&ids::ALPHALEVEL)).unwrap_or(255).clamp(0, 255) as u8;
+        {
+            let cache = self.image_cache.lock().unwrap();
+            let Some(bitmap) = cache.get(&cache_key) else {
+                return false;
+            };
+            self.canvas
+                .draw_bitmap_nine(bitmap, area, rect, margins, alpha, false);
+        }
+        true
+    }
     /// Draws a widget with an explicit `SIZINGTYPE` override and no hit region.
     pub fn paint_widget_sizing(
         &mut self,
