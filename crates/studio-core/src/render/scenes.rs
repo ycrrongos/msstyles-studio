@@ -221,6 +221,22 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// Toolbar separator + drop-down button, so the demo covers parts 5, 2 and 7.
+fn toolbar_extra(c: &mut Ctx, ui: &UiState, x: i32, toolbar: Rect) {
+    let separator = Rect::new(x, toolbar.top + 8, x + 2, toolbar.bottom - 8);
+    c.draw_state("Toolbar", 5, 1, separator, None);
+    let rect = Rect::new(x + 10, toolbar.top + 4, x + 54, toolbar.bottom - 4);
+    let id = "toolbar_dropdown";
+    let state = if ui.is_pressed(id) {
+        3
+    } else if ui.is_hover(id) {
+        2
+    } else {
+        1
+    };
+    let widget = c.widget(id, Action::Press, "Toolbar.DROPDOWNBUTTON");
+    c.draw_state("Toolbar", 2, state, rect, widget);
+}
 /// Draws the window frame + caption; returns the client rectangle.
 fn window_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
     if ui.frame_style() == FrameStyle::Modern && c.style.class_by_name("DWMWindow").is_some() {
@@ -379,6 +395,7 @@ pub fn controls_scene(style: &VisualStyle, ui: &UiState) -> Scene {
         );
     }
 
+    toolbar_extra(&mut c, ui, toolbar.left + 8 + 3 * 38 + 8, toolbar);
     let status = Rect::new(client.left, client.bottom - 26, client.right, client.bottom);
     let body = Rect::new(client.left + 16, toolbar.bottom + 12, client.right - 16, status.top - 12);
 
@@ -796,6 +813,10 @@ fn list_view(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
     for (name, x, w) in columns {
         let header = Rect::new(rect.left + x, rect.top, rect.left + x + w, rect.top + header_h);
         c.draw_state("Header", 1, 1, header, None);
+        if x == 0 && c.style.class_by_name("Header").map(|cl| cl.parts.contains_key(&4)).unwrap_or(false) {
+            let arrow = Rect::new(header.right - 10, header.top + 8, header.right - 2, header.top + 18);
+            c.draw_state("Header", 4, 1, arrow, None);
+        }
         c.text(
             Rect::new(header.left + 6, header.top + 4, header.right - 4, header.bottom - 2),
             name,
@@ -1183,7 +1204,15 @@ fn draw_menu_popup(c: &mut Ctx, ui: &UiState, menu: Rect) {
             c.draw("Menu", "POPUPSEPARATOR", "Common", Rect::new(rect.left + 28, rect.top + 6 + i as i32 * 24, rect.right - 6, rect.top + 6 + i as i32 * 24 + 8), None);
             continue;
         }
-        let item_rect = Rect::new(rect.left + 28, rect.top + 4 + i as i32 * 24, rect.right - 4, rect.top + 4 + i as i32 * 24 + 24);
+        let item_top = rect.top + 4 + i as i32 * 24;
+        let item_rect = Rect::new(rect.left + 28, item_top, rect.right - 4, item_top + 24);
+        // 查看 menu: 工具栏 / 状态栏 are checkable items.
+        if open == 2 && i < 2 {
+            let background = Rect::new(rect.left + 4, item_top + 2, rect.left + 26, item_top + 22);
+            c.draw_state("Menu", 12, 1, background, None);
+            let mark = Rect::new(rect.left + 6, item_top + 4, rect.left + 24, item_top + 20);
+            c.draw_state("Menu", 11, 1, mark, None);
+        }
         let hot = ui.menu_hover() == Some(i);
         let widget = c.widget(&format!("menu_{open}_{i}"), Action::MenuItem { index: i }, &format!("Menu.POPUPITEM · {item}"));
         c.draw_state("Menu", 14, if hot { 2 } else { 1 }, item_rect, widget);
@@ -1221,6 +1250,7 @@ pub fn window_scene(style: &VisualStyle, ui: &UiState) -> Scene {
         let widget = c.widget(&id, Action::Press, "Toolbar.BUTTON");
         c.draw_state("Toolbar", 1, state, Rect::new(x, toolbar.top + 4, x + 34, toolbar.bottom - 4), widget);
     }
+    toolbar_extra(&mut c, ui, content_left + 3 * 40 + 6, toolbar);
 
     let tab_y = toolbar.bottom + 10;
     for (i, label) in TABS.iter().enumerate() {
