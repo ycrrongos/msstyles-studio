@@ -115,9 +115,42 @@ pub fn props_array(style: &VisualStyle, class: &str, part: i32, state_id: i32) -
                 .and_then(|e| crate::help::enum_value_help(&e.name)),
             _ => None,
         };
+        let raw = raw_json(&prop.value);
+        let editable = matches!(
+            prop.value,
+            PropValue::Enum(_)
+                | PropValue::Int(_)
+                | PropValue::Bool(_)
+                | PropValue::Color(_)
+                | PropValue::Margins(_)
+                | PropValue::Image(_)
+                | PropValue::Size(..)
+                | PropValue::Position(..)
+                | PropValue::Rect(_)
+                | PropValue::FontId(_)
+                | PropValue::DiskStream(_)
+        );
+        let mut options = String::from("[]");
+        if matches!(prop.value, PropValue::Enum(_)) {
+            if let Some(list) = tables.enum_list_for(prop.header.name_id) {
+                options = String::from("[");
+                for (index, item) in list.iter().enumerate() {
+                    if index > 0 {
+                        options.push(',');
+                    }
+                    let _ = write!(
+                        options,
+                        "{{\"name\":{},\"value\":{}}}",
+                        json_str(&item.name),
+                        item.value
+                    );
+                }
+                options.push(']');
+            }
+        }
         let _ = write!(
             out,
-            "{{\"nameId\":{},\"name\":{},\"type\":{},\"typeZh\":{},\"value\":{},\"valueZh\":{},\"help\":{},\"source\":{}}}",
+            "{{\"nameId\":{},\"name\":{},\"type\":{},\"typeZh\":{},\"value\":{},\"valueZh\":{},\"help\":{},\"source\":{},\"editable\":{},\"options\":{},\"raw\":{}}}",
             prop.header.name_id,
             json_str(&name),
             json_str(prop.value.type_name()),
@@ -126,6 +159,9 @@ pub fn props_array(style: &VisualStyle, class: &str, part: i32, state_id: i32) -
             json_opt(value_zh),
             json_str(crate::help::property_help(&name).unwrap_or("")),
             json_str(source.as_str()),
+            editable,
+            options,
+            raw,
         );
     }
     out.push(']');
@@ -169,6 +205,25 @@ pub fn samples_json(fixtures_dir: &Path) -> String {
     }
     out.push(']');
     out
+}
+
+/// Machine-readable value for the property editor inputs.
+fn raw_json(value: &PropValue) -> String {
+    match value {
+        PropValue::Enum(v)
+        | PropValue::Int(v)
+        | PropValue::FontId(v)
+        | PropValue::Image(v)
+        | PropValue::DiskStream(v) => v.to_string(),
+        PropValue::Bool(value) => (if *value { "true" } else { "false" }).to_string(),
+        PropValue::Color(color) => format!("\"{}\"", color.to_hex()),
+        // Visual order (left, top, right, bottom); the writer converts back to
+        // the raw uxtheme order.
+        PropValue::Margins(m) => format!("[{},{},{},{}]", m.left, m.top, m.right, m.bottom),
+        PropValue::Rect(r) => format!("[{},{},{},{}]", r.left, r.top, r.right, r.bottom),
+        PropValue::Size(w, h) | PropValue::Position(w, h) => format!("[{w},{h}]"),
+        _ => "null".to_string(),
+    }
 }
 
 fn value_display(value: &PropValue, name_id: i32, tables: &Tables) -> String {

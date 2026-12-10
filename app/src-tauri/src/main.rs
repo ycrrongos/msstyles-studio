@@ -13,6 +13,7 @@ fn main() {
             api::preview,
             api::ui_event,
             api::props,
+            api::props_save,
             api::samples
         ])
         .run(tauri::generate_context!())

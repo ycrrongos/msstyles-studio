@@ -7,7 +7,7 @@ Windows 10/11 主题（`.msstyles`，Vista+ 格式）可视化编辑器：在合
   - 解析：三份真实主题与 msstyleEditor 参考实现**逐属性一致**（9071 / 11576 / 5316 条）
   - 控件预览：对照 msstyleEditor 的 Control Demo 补齐常用控件，点击按 Windows 逻辑操作
   - 两种窗口框架：Windows Basic（`Window`）与现代 DWM（`DWMWindow`，图集部件）都能预览并一键切换；现代框架带 Win8 / Win10 / Win11 预设，默认从主题读取标题栏高与边框
-  - E 检查：右侧列出该控件的全部状态样式，点任意状态单独预览；每个属性带中文说明
+  - E 检查：右侧列出该控件的全部状态样式，点任意状态单独预览；每个属性带中文说明，可直接改颜色/开关/枚举/边距并保存回 `.msstyles`
   - 文件管理器：VSCode 风格目录树，浏览磁盘、绝对路径打开 `.msstyles`，支持显示/隐藏与刷新
   - 图片编辑：九宫格边距、9 宫格预览、亮度/对比度/饱和度、替换图片、保存回 `.msstyles`（自动备份）
 
@@ -128,6 +128,16 @@ Windows 10/11 的 msstyles 里同时有两套外框：
   [Property Identifiers (Windows Controls)](https://learn.microsoft.com/zh-cn/windows/win32/controls/property-typedefs)
   + 主题制作经验；没有把握的保持原样，不编造。
 
+## 属性编辑与写回
+
+属性面板里每个可编辑属性都有输入控件：颜色选择器、枚举胶囊、数字框、复选框、四边边距。
+改动标记为“未保存”，点“保存属性”批量提交：服务端按字节给 `VARIANT/NORMAL` 流打补丁
+（定长值原地覆盖，流长度和其余记录偏移不变），只替换这一条资源，自动生成 `.msstyles.bak`，
+然后重载并刷新预览。请求的状态没有该属性时会写入 Common，并返回实际写入的 state。
+
+![属性编辑](docs/images/props-editor.png)
+
+不支持变长属性（字符串/列表/原始字节）；COLORREF 没有 alpha；多步撤销和“在此状态覆盖”是下一步。
 ## 图片编辑器
 
 调研过的开源网页编辑器：[TOAST UI Image Editor](https://github.com/nhn/tui.image-editor)（MIT，依赖 Fabric.js）、

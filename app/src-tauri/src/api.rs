@@ -73,6 +73,17 @@ pub fn props(class: String, part: i32, state_id: i32, state: State<'_, AppState>
 }
 
 #[tauri::command]
+pub fn props_save(edits: String, state: State<'_, AppState>) -> Result<String, String> {
+    let edits = studio_core::edit::edits_from_json(&edits)?;
+    let mut guard = state.style.lock().map_err(|_| "状态锁失效")?;
+    let loaded = guard.as_mut().ok_or("还没有打开主题")?;
+    let applied = loaded.session.save_properties(&edits)?;
+    let list: Vec<String> = applied.iter().map(i32::to_string).collect();
+    let mut json = loaded.session.payload();
+    json.insert_str(1, &format!("\"saved\":true,\"applied\":[{}],", list.join(",")));
+    Ok(json)
+}
+#[tauri::command]
 pub fn samples() -> String {
     web::samples_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures"))
 }

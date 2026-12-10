@@ -797,6 +797,32 @@ fn handle_http(
             json.insert_str(1, "\"saved\":true,");
             respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
+        "/api/props_save" if is_post => {
+            let text = String::from_utf8_lossy(&body);
+            let edits = match studio_core::edit::edits_from_json(&text) {
+                Ok(edits) => edits,
+                Err(error) => return respond(&mut stream, 400, "text/plain; charset=utf-8", error.as_bytes()),
+            };
+            let mut guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_mut() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            match loaded.session.save_properties(&edits) {
+                Ok(states) => {
+                    let applied: Vec<String> = states.iter().map(i32::to_string).collect();
+                    let mut json = loaded.session.payload();
+                    json.insert_str(
+                        1,
+                        &format!("\"saved\":true,\"applied\":[{}],", applied.join(",")),
+                    );
+                    respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+                }
+                Err(error) => respond(&mut stream, 400, "text/plain; charset=utf-8", error.as_bytes()),
+            }
+        }
         other => respond(&mut stream, 404, "text/plain; charset=utf-8", format!("not found: {other}").as_bytes()),
     }
 }

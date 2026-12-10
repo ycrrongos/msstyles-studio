@@ -29,11 +29,13 @@ const state = {
   loadPropsAfterUp: false,
   scale: 1,
   loadToken: 0,
+  dirty: new Map(),
 };
 
 function toast(message) {
   const hint = el("hint");
   hint.textContent = message;
+  hint.classList.add("toast");
   hint.classList.remove("hidden");
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => {
@@ -294,10 +296,129 @@ function renderInspect(inspect) {
     box.appendChild(chip);
   }
   box.classList.remove("hidden");
-  renderProps(inspect.properties);
+  renderProps(inspect.properties, {
+    class: inspect.class,
+    part: inspect.part,
+    state: inspect.state,
+  });
 }
 
-function renderProps(properties) {
+function editorHtml(prop) {
+  const raw = prop.raw;
+  switch (prop.type) {
+    case "color": {
+      const hex = typeof raw === "string" ? raw : "#000000";
+      const six = hex.length === 9 ? "#" + hex.slice(3) : hex;
+      return `<label>颜色 <input type="color" data-role="color" value="${six}" /></label>
+        <input type="text" data-role="hex" value="${hex}" spellcheck="false" />`;
+    }
+    case "bool":
+      return `<label><input type="checkbox" data-role="bool" ${raw ? "checked" : ""} /> 启用</label>`;
+    case "enum": {
+      const options = prop.options || [];
+      const current = options.find((item) => item.value === raw);
+      const label = current ? `${current.name} (${current.value})` : String(raw);
+      const items = options
+        .map(
+          (item) =>
+            `<button type="button" data-value="${item.value}">${escapeHtml(item.name)} (${item.value})</button>`
+        )
+        .join("");
+      return `<div class="enum-inline" data-role="enum">${options
+        .map(
+          (item) =>
+            `<button type="button" class="enum-opt ${item.value === raw ? "active" : ""}" data-value="${item.value}">${escapeHtml(item.name)}</button>`
+        )
+        .join("")}</div>`;
+    }
+    case "margins":
+    case "rect": {
+      const labels = ["左", "上", "右", "下"];
+      const values = Array.isArray(raw) ? raw : [0, 0, 0, 0];
+      return labels
+        .map((label, index) => `<label>${label} <input type="number" data-role="quad" data-index="${index}" value="${values[index] ?? 0}" /></label>`)
+        .join("");
+    }
+    case "size":
+    case "position": {
+      const labels = prop.type === "size" ? ["宽", "高"] : ["X", "Y"];
+      const values = Array.isArray(raw) ? raw : [0, 0];
+      return labels
+        .map((label, index) => `<label>${label} <input type="number" data-role="pair" data-index="${index}" value="${values[index] ?? 0}" /></label>`)
+        .join("");
+    }
+    case "image":
+      return `<input type="number" data-role="number" value="${raw ?? 0}" />
+        <button class="edit-img" data-id="${raw ?? 0}">编辑图片</button>`;
+    default:
+      return `<input type="number" data-role="number" value="${raw ?? 0}" />`;
+  }
+}
+
+function setDirty(ctx, prop, value) {
+  const key = `${ctx.class}|${ctx.part}|${ctx.state}|${prop.nameId}`;
+  state.dirty.set(key, {
+    class: ctx.class,
+    part: ctx.part,
+    state: ctx.state,
+    nameId: prop.nameId,
+    type: prop.type,
+    value,
+  });
+  const row = document.querySelector(`.prop[data-key="${CSS.escape(key)}"]`);
+  if (row) row.classList.add("dirty");
+  updateEditbar();
+}
+
+function wireEditor(row, ctx, prop) {
+  const emit = (value) => setDirty(ctx, prop, value);
+  const color = row.querySelector('[data-role="color"]');
+  const hex = row.querySelector('[data-role="hex"]');
+  if (color) {
+    color.addEventListener("input", () => {
+      hex.value = color.value;
+      emit(color.value);
+    });
+    hex.addEventListener("change", () => {
+      if (/^#[0-9a-fA-F]{6,8}$/.test(hex.value)) {
+        color.value = hex.value.length === 9 ? "#" + hex.value.slice(3) : hex.value;
+        emit(hex.value);
+      }
+    });
+  }
+  const bool = row.querySelector('[data-role="bool"]');
+  if (bool) bool.addEventListener("change", () => emit(bool.checked));
+  const enumBox = row.querySelector('[data-role="enum"]');
+  if (enumBox) {
+    enumBox.querySelectorAll(".enum-opt").forEach((option) => {
+      option.addEventListener("click", () => {
+        const next = Number(option.dataset.value);
+        enumBox.querySelectorAll(".enum-opt").forEach((item) => item.classList.toggle("active", item === option));
+        emit(next);
+      });
+    });
+  }
+  const quads = row.querySelectorAll('[data-role="quad"]');
+  if (quads.length) {
+    quads.forEach((input) =>
+      input.addEventListener("change", () =>
+        emit([...quads].map((item) => Number(item.value) || 0))
+      )
+    );
+  }
+  const pairs = row.querySelectorAll('[data-role="pair"]');
+  if (pairs.length) {
+    pairs.forEach((input) =>
+      input.addEventListener("change", () =>
+        emit([...pairs].map((item) => Number(item.value) || 0))
+      )
+    );
+  }
+  const number = row.querySelector('[data-role="number"]');
+  if (number) number.addEventListener("change", () => emit(Number(number.value) || 0));
+}
+
+function renderProps(properties, ctx) {
   const box = el("props");
   if (!properties || properties.length === 0) {
     box.innerHTML = '<div class="empty">这个部件在当前状态没有属性。</div>';
@@ -306,10 +427,12 @@ function renderProps(properties) {
   box.innerHTML = "";
   for (const prop of properties) {
     const row = document.createElement("div");
+    const key = `${ctx.class}|${ctx.part}|${ctx.state}|${prop.nameId}`;
     row.className = "prop " + (prop.source || "");
+    row.dataset.key = key;
+    if (state.dirty.has(key)) row.classList.add("dirty");
     const value = prop.valueZh || prop.value;
     const raw = prop.valueZh ? ` · ${prop.value}` : "";
-    const imageId = prop.type === "image" ? parseInt(String(prop.value).replace("#", ""), 10) : NaN;
     row.innerHTML = `
       <div class="name">${escapeHtml(prop.name || "#" + prop.nameId)}</div>
       <div class="value">${escapeHtml(value)}</div>
@@ -318,11 +441,55 @@ function renderProps(properties) {
         <span>#${prop.nameId}</span>
         <span>${escapeHtml(prop.typeZh || prop.type)}</span>
         ${raw ? `<span class="raw">${escapeHtml(raw)}</span>` : ""}
-        ${Number.isFinite(imageId) ? `<button class="edit-img" data-id="${imageId}">编辑图片</button>` : ""}
       </div>
-      ${prop.help ? `<div class="help">${escapeHtml(prop.help)}</div>` : ""}`;
+      ${prop.help ? `<div class="help">${escapeHtml(prop.help)}</div>` : ""}
+      ${prop.editable ? `<div class="prop-editor">${editorHtml(prop)}</div>` : ""}`;
     box.appendChild(row);
+    if (prop.editable) wireEditor(row, ctx, prop);
   }
+  updateEditbar();
+}
+
+function updateEditbar() {
+  const count = state.dirty.size;
+  el("props-save").disabled = count === 0;
+  el("props-reset").disabled = count === 0;
+  el("props-dirty").textContent = count ? `${count} 项未保存` : "";
+}
+
+async function saveProperties() {
+  if (!state.dirty.size) return;
+  const edits = [...state.dirty.values()];
+  const button = el("props-save");
+  button.disabled = true;
+  button.textContent = "保存中…";
+  try {
+    const response = await fetch("/api/props_save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ edits }),
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error(text);
+    const data = JSON.parse(text);
+    state.dirty.clear();
+    updateEditbar();
+    applyPayload(data);
+    if (!data.inspect && state.selected) await loadProps(state.selected);
+    toast(`已保存 ${edits.length} 项属性，原文件备份为 .msstyles.bak`);
+  } catch (error) {
+    toast(String(error));
+  } finally {
+    button.textContent = "保存属性";
+    updateEditbar();
+  }
+}
+
+function resetProperties() {
+  state.dirty.clear();
+  updateEditbar();
+  if (state.inspect) renderInspect(state.inspect);
+  else if (state.selected) loadProps(state.selected);
 }
 
 async function loadProps(region) {
@@ -331,7 +498,7 @@ async function loadProps(region) {
       await call("props", { class: region.class, part: region.part, stateId: region.state })
     );
     el("sel-help").textContent = data.classHelp || "";
-    renderProps(data.properties);
+    renderProps(data.properties, { class: region.class, part: region.part, state: region.state });
   } catch (error) {
     el("props").innerHTML = `<div class="empty">${escapeHtml(String(error))}</div>`;
   }
@@ -374,6 +541,8 @@ function bind() {
     });
   });
 
+  el("props-save").addEventListener("click", saveProperties);
+  el("props-reset").addEventListener("click", resetProperties);
   el("preset-select").addEventListener("change", (event) => {
     if (!state.summary) return;
     sendEvent("preset", -1, -1, { value: event.target.value });
@@ -429,7 +598,7 @@ function bind() {
   });
 
   window.addEventListener("keydown", (event) => {
-    if (event.target && event.target.tagName === "INPUT") return;
+    if (event.target && ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) return;
     if (event.key === "e" || event.key === "E") {
       event.preventDefault();
       sendEvent("key", -1, -1, { key: "e" });
@@ -902,7 +1071,10 @@ function markActivePath(path) {
 }
 
 async function initExplorer() {
-  el("explorer-toggle").addEventListener("click", () => el("layout").classList.toggle("explorer-hidden"));
+  el("explorer-toggle").addEventListener("click", () => {
+    el("layout").classList.toggle("explorer-hidden");
+    setTimeout(fitStage, 60);
+  });
   el("explorer-refresh").addEventListener("click", () => {
     fsState.cache.clear();
     void loadRoots();

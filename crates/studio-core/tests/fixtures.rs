@@ -216,3 +216,52 @@ fn filesystem_listing_uses_plain_absolute_paths() {
     assert!(entries.iter().any(|e| e.is_dir), "expected at least one directory");
     assert!(entries.iter().all(|e| !e.path.starts_with(r"\\?\")), "child path has verbatim prefix");
 }
+
+#[test]
+fn property_edit_patches_variant_stream_in_place() {
+    use studio_core::edit::{apply, PropEdit};
+    use studio_core::vista::propstream::{records, PropValue};
+
+    let style = VisualStyle::from_file(fixture("aero-26100.msstyles")).expect("parse aero");
+    let edits = vec![PropEdit {
+        class: "Button".to_string(),
+        part: 1,
+        state: 1,
+        name_id: 3803, // TEXTCOLOR
+        value: PropValue::Color(studio_core::color::Color::rgb(255, 0, 0)),
+    }];
+    let applied = apply(&style, &edits).expect("apply edit");
+    let original_len = style
+        .resources
+        .resources
+        .iter()
+        .find(|r| {
+            r.kind == studio_pe::ResId::name("VARIANT") && r.name == studio_pe::ResId::name("NORMAL")
+        })
+        .expect("variant")
+        .data
+        .len();
+    assert_eq!(applied.data.len(), original_len, "in-place patch must not resize the stream");
+
+    let class_id = style.class_by_name("Button").expect("Button class").id as i32;
+    let records = records(&applied.data);
+    let record = records
+        .iter()
+        .find(|r| r.header.part_id == 1 && r.header.name_id == 3803 && r.header.class_id == class_id)
+        .expect("patched record");
+    let payload = &applied.data[record.payload_at..record.payload_at + 4];
+    assert_eq!(payload, [255u8, 0, 0, 0], "COLORREF is 0x00BBGGRR");
+}
+
+#[test]
+fn property_edit_json_roundtrips() {
+    use studio_core::edit::edits_from_json;
+    let text = r##"{"edits":[
+        {"class":"Button","part":1,"state":1,"nameId":3803,"type":"color","value":"#ff0000"},
+        {"class":"Button","part":1,"state":0,"nameId":3601,"type":"margins","value":[8,6,8,6]}
+    ]}"##;
+    let edits = edits_from_json(text).expect("parse edits");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[0].name_id, 3803);
+    assert_eq!(edits[1].name_id, 3601);
+}

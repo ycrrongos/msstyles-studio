@@ -79,6 +79,25 @@ impl Session {
         Ok(())
     }
 
+    /// Applies a batch of property edits to `VARIANT/NORMAL`, writes it back and
+    /// reloads. Returns the state that was patched for each edit (the requested
+    /// state, or `0` when the value was inherited from `Common`).
+    pub fn save_properties(&mut self, edits: &[crate::edit::PropEdit]) -> Result<Vec<i32>, String> {
+        let applied = crate::edit::apply(&self.style, edits)?;
+        let lang = crate::edit::variant_language(&self.style);
+        let path = std::path::PathBuf::from(&self.path);
+        crate::resource::backup_once(&path)?;
+        crate::resource::write(
+            &path,
+            "VARIANT",
+            crate::resource::ResourceName::Named("NORMAL"),
+            lang,
+            &applied.data,
+        )?;
+        self.reload()?;
+        Ok(applied.states)
+    }
+
     /// Wrapper with the rendered preview and (when E is active) the inspector
     /// payload, so the UI can update both from one request.
     pub fn payload(&self) -> String {

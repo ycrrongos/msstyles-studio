@@ -2,6 +2,8 @@
 //! class/part/state/property model, and (later) render preview scenes.
 
 pub mod color;
+pub mod edit;
+pub mod resource;
 pub mod fs;
 pub mod help;
 pub mod images;

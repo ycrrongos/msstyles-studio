@@ -190,6 +190,48 @@ pub enum Step {
     Failed { at: usize, reason: String },
 }
 
+/// A property record located in the raw stream, with byte offsets.
+#[derive(Clone, Debug)]
+pub struct Record {
+    pub header_at: usize,
+    pub header: PropertyHeader,
+    pub payload_at: usize,
+    pub end: usize,
+}
+
+/// Walks the stream and keeps byte offsets, so the editor can patch values in
+/// place without rebuilding the whole resource. Uses exactly the same resync
+/// heuristic as [`next`].
+pub fn records(data: &[u8]) -> Vec<Record> {
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    loop {
+        let mut probe = cursor;
+        let header = loop {
+            match PropertyHeader::read(data, probe) {
+                None => return out,
+                Some(header) if header.is_valid() => break header,
+                Some(_) => probe += 1,
+            }
+        };
+        if probe - cursor > 4 {
+            cursor = probe;
+            continue;
+        }
+        match decode_payload(data, probe, &header) {
+            Ok((_, next)) => {
+                out.push(Record {
+                    header_at: probe,
+                    header,
+                    payload_at: probe + HEADER_SIZE,
+                    end: next,
+                });
+                cursor = next;
+            }
+            Err(_) => return out,
+        }
+    }
+}
 /// Advances one property or skip step. `cursor` is updated on every return.
 pub fn next(data: &[u8], cursor: &mut usize) -> Step {
     let mut probe = *cursor;

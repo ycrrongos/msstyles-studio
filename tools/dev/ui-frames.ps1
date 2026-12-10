@@ -118,7 +118,14 @@ JSON.stringify({
   props: document.querySelectorAll('.prop').length,
   helps: document.querySelectorAll('.prop .help').length,
   firstHelp: (document.querySelector('.prop .help') || {}).textContent || '',
-  firstValue: (document.querySelector('.prop .value') || {}).textContent || ''
+  firstValue: (document.querySelector('.prop .value') || {}).textContent || '',
+  body: document.body.innerText.slice(0, 60),
+  layout: JSON.stringify(document.querySelector('.layout').getBoundingClientRect()),
+  layoutDisplay: getComputedStyle(document.querySelector('.layout')).display,
+  active: document.activeElement.tagName,
+  menus: [...document.querySelectorAll('.enum-menu')].slice(0, 4).map((m) => m.className),
+  bodyScroll: document.body.scrollHeight,
+  viewport: innerWidth + 'x' + innerHeight
 })
 "@
     Shot $ws 15 (Join-Path $outDirFull 'inspector-help.png')
