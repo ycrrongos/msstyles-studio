@@ -335,3 +335,119 @@ fn scrollbar_and_trackbar_interactions() {
         "trackbar drag {after_down} -> {after_drag} does not follow the track"
     );
 }
+
+#[test]
+fn scrollbar_wheel_repeat_and_menu_checks() {
+    use studio_core::render::{controls_scene, Scene, UiState};
+
+    fn region(scene: &Scene, id: &str) -> studio_core::render::Region {
+        scene
+            .regions
+            .iter()
+            .rev()
+            .find(|r| r.widget.as_ref().map(|w| w.id.as_str()) == Some(id))
+            .unwrap_or_else(|| panic!("missing region {id}"))
+            .clone()
+    }
+    fn click(ui: &mut UiState, region: &studio_core::render::Region) {
+        let x = region.rect.left + region.rect.width() / 2;
+        let y = region.rect.top + region.rect.height() / 2;
+        ui.on_down(Some(region), x, y);
+        ui.on_up(Some(region), x, y);
+    }
+
+    let style = VisualStyle::from_file(fixture("aero-26100.msstyles")).expect("parse aero");
+    let mut ui = UiState::demo_defaults();
+
+    // Wheel over the scrollbar: one notch scrolls three lines.
+    let scene = controls_scene(&style, &ui);
+    let thumb = region(&scene, "scrollbar_v_thumb");
+    let before = ui.scroll_value("scrollbar_v");
+    assert!(ui.on_wheel(Some(&thumb), -1));
+    assert!(ui.scroll_value("scrollbar_v") < before);
+    assert!(ui.on_wheel(Some(&thumb), 1));
+
+    // Holding an arrow repeats the line step until release.
+    let scene = controls_scene(&style, &ui);
+    let line = region(&scene, "scrollbar_v_line_down");
+    let (x, y) = (line.rect.left + 4, line.rect.top + 4);
+    ui.on_down(Some(&line), x, y);
+    let before = ui.scroll_value("scrollbar_v");
+    assert!(ui.repeat());
+    assert!(ui.repeat());
+    assert!(ui.scroll_value("scrollbar_v") >= before + 0.079);
+    ui.on_up(Some(&line), x, y);
+    assert!(!ui.repeat(), "repeat must stop after release");
+
+    // 查看 menu: clicking a checkable item toggles it and closes the popup.
+    let scene = controls_scene(&style, &ui);
+    click(&mut ui, &region(&scene, "menu_2"));
+    assert_eq!(ui.menu_open(), Some(2));
+    assert!(ui.menu_checked(2, 0));
+    let scene = controls_scene(&style, &ui);
+    click(&mut ui, &region(&scene, "menu_2_0"));
+    assert_eq!(ui.menu_open(), None);
+    assert!(!ui.menu_checked(2, 0));
+    // Re-open: the popup paints POPUPCHECK for the still-checked 状态栏 item.
+    let scene = controls_scene(&style, &ui);
+    click(&mut ui, &region(&scene, "menu_2"));
+    let scene = controls_scene(&style, &ui);
+    assert!(ui.menu_checked(2, 1));
+    assert!(
+        scene.regions.iter().any(|r| r.part == 11),
+        "POPUPCHECK should be drawn for the checked item"
+    );
+}
+
+#[test]
+fn windows_theme_test_samples_render_scrollbars_and_menu() {
+    use studio_core::render::{controls_scene, Scene, UiState};
+
+    fn click(ui: &mut UiState, region: &studio_core::render::Region) {
+        let x = region.rect.left + region.rect.width() / 2;
+        let y = region.rect.top + region.rect.height() / 2;
+        ui.on_down(Some(region), x, y);
+        ui.on_up(Some(region), x, y);
+    }
+    fn region(scene: &Scene, id: &str) -> studio_core::render::Region {
+        scene
+            .regions
+            .iter()
+            .rev()
+            .find(|r| r.widget.as_ref().map(|w| w.id.as_str()) == Some(id))
+            .unwrap_or_else(|| panic!("missing region {id}"))
+            .clone()
+    }
+
+    // Optional user-supplied samples: skip silently when the folder is absent.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../WindowsTheme-test");
+    let themes = [
+        "10f11/win11/win11.msstyles",
+        "Chi/Chi Win 20H2 by andrea_37/Chi Win 20H2 by andrea_37.msstyles",
+        "Porcelain/Porcelain/Porcelain V2.msstyles",
+    ];
+    let mut seen = 0;
+    for relative in themes {
+        let path = root.join(relative);
+        if !path.exists() {
+            continue;
+        }
+        seen += 1;
+        let style = VisualStyle::from_file(&path).expect("parse WindowsTheme-test style");
+        let mut ui = UiState::demo_defaults();
+        let scene = controls_scene(&style, &ui);
+        assert!(region(&scene, "scrollbar_v_thumb").rect.height() > 0);
+        assert!(region(&scene, "scrollbar_h_thumb").rect.width() > 0);
+
+        let menu = region(&scene, "menu_2");
+        click(&mut ui, &menu);
+        let scene = controls_scene(&style, &ui);
+        assert!(
+            scene.regions.iter().any(|r| r.part == 11),
+            "{relative}: 查看 menu should paint POPUPCHECK"
+        );
+    }
+    if seen == 0 {
+        eprintln!("WindowsTheme-test not found; skipped");
+    }
+}

@@ -1207,7 +1207,7 @@ fn draw_menu_popup(c: &mut Ctx, ui: &UiState, menu: Rect) {
         let item_top = rect.top + 4 + i as i32 * 24;
         let item_rect = Rect::new(rect.left + 28, item_top, rect.right - 4, item_top + 24);
         // 查看 menu: 工具栏 / 状态栏 are checkable items.
-        if open == 2 && i < 2 {
+        if ui.menu_checked(open, i) {
             let background = Rect::new(rect.left + 4, item_top + 2, rect.left + 26, item_top + 22);
             c.draw_state("Menu", 12, 1, background, None);
             let mark = Rect::new(rect.left + 6, item_top + 4, rect.left + 24, item_top + 20);

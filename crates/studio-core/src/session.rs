@@ -183,6 +183,7 @@ impl Session {
         state: Option<i32>,
         scene: Option<&str>,
         value: Option<&str>,
+        delta: Option<i32>,
     ) -> bool {
         let changed = match event {
             "move" => {
@@ -226,6 +227,11 @@ impl Session {
                 let style = crate::render::ui::FrameStyle::from_name(value.unwrap_or("modern"));
                 self.ui.set_frame(style)
             }
+            "wheel" => {
+                let region = self.scene.region_at_cloned(x, y);
+                self.ui.on_wheel(region.as_ref(), delta.unwrap_or(0))
+            }
+            "repeat" => self.ui.repeat(),
             "preset" => {
                 let preset = crate::render::frame::ModernPreset::from_name(value.unwrap_or("auto"));
                 self.ui.set_modern_preset(preset)

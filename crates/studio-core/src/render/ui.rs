@@ -119,6 +119,11 @@ pub struct UiState {
     drag: Option<(String, Drag)>,
     menu_open: Option<usize>,
     menu_hover: Option<usize>,
+    /// Checked state of checkable popup items, keyed by (menu, item).
+    menu_checked: BTreeMap<(usize, usize), bool>,
+    /// Action/scroll target of the currently pressed widget, for auto-repeat.
+    pressed_action: Option<Action>,
+    pressed_scroll: Option<(String, f32)>,
 }
 
 impl Default for UiState {
@@ -147,6 +152,9 @@ impl Default for UiState {
             drag: None,
             menu_open: None,
             menu_hover: None,
+            menu_checked: BTreeMap::new(),
+            pressed_action: None,
+            pressed_scroll: None,
         }
     }
 }
@@ -171,6 +179,8 @@ impl UiState {
         ui.scroll.insert("scrollbar_v".into(), 0.35);
         ui.scroll.insert("scrollbar_h".into(), 0.35);
         ui.track.insert("trackbar".into(), 0.4);
+        ui.menu_checked.insert((2, 0), true);
+        ui.menu_checked.insert((2, 1), true);
         ui
     }
 
@@ -284,6 +294,10 @@ impl UiState {
         self.menu_hover
     }
 
+    pub fn menu_checked(&self, menu: usize, item: usize) -> bool {
+        *self.menu_checked.get(&(menu, item)).unwrap_or(&false)
+    }
+
     /// State override while inspecting (lets the user preview every style of a
     /// part without changing the widget's interactive state).
     pub fn state_for(&self, id: &str, default_state: i32) -> i32 {
@@ -382,6 +396,8 @@ impl UiState {
     pub fn on_up(&mut self, region: Option<&Region>, x: i32, y: i32) -> bool {
         let released = self.pressed.take();
         self.drag = None;
+        self.pressed_action = None;
+        self.pressed_scroll = None;
 
         let Some(region) = region else {
             return released.is_some();
@@ -411,27 +427,37 @@ impl UiState {
         };
         self.pressed = Some(widget.id.clone());
         self.selected = Some(widget.id.clone());
-        match widget.action {
+        self.pressed_action = Some(widget.action.clone());
+        self.pressed_scroll = match &widget.action {
+            Action::ScrollLine { delta } => {
+                Some((Self::scroll_target(&widget.id), *delta as f32 * 0.04))
+            }
+            Action::ScrollPage { delta } => {
+                Some((Self::scroll_target(&widget.id), *delta as f32 * 0.2))
+            }
+            _ => None,
+        };
+        match &widget.action {
             Action::ScrollThumb { horizontal, travel } => {
                 let target = Self::scroll_target(&widget.id);
                 self.drag = Some((
                     target.clone(),
                     Drag::ScrollThumb {
-                        horizontal,
-                        start_pointer: if horizontal { x } else { y },
+                        horizontal: *horizontal,
+                        start_pointer: if *horizontal { x } else { y },
                         start_value: self.scroll_value(&target),
-                        travel,
+                        travel: *travel,
                     },
                 ));
             }
             Action::TrackSet { left, travel } => {
-                self.set_track_from_left(&widget.id, left, travel, x);
+                self.set_track_from_left(&widget.id, *left, *travel, x);
                 self.drag = Some((
                     widget.id.clone(),
                     Drag::TrackThumb {
                         start_x: x,
                         start_value: self.track_value(&widget.id),
-                        travel,
+                        travel: *travel,
                     },
                 ));
             }
@@ -450,6 +476,29 @@ fn scroll_target(id: &str) -> String {
     }
     id.to_string()
 }
+    /// Auto-repeat while a scrollbar arrow/page button is held down.
+    pub fn repeat(&mut self) -> bool {
+        let Some((target, step)) = self.pressed_scroll.clone() else {
+            return false;
+        };
+        let value = (self.scroll_value(&target) + step).clamp(0.0, 1.0);
+        self.scroll.insert(target, value);
+        true
+    }
+
+    /// Mouse wheel over a scrollbar scrolls it (one notch = 3 lines).
+    pub fn on_wheel(&mut self, region: Option<&Region>, delta: i32) -> bool {
+        let Some(widget) = region.and_then(|r| r.widget.as_ref()) else {
+            return false;
+        };
+        if delta == 0 || !widget.id.starts_with("scrollbar") {
+            return false;
+        }
+        let target = Self::scroll_target(&widget.id);
+        let value = (self.scroll_value(&target) + delta as f32 * 0.10).clamp(0.0, 1.0);
+        self.scroll.insert(target, value);
+        true
+    }
 fn set_track_from_left(&mut self, id: &str, left: i32, travel: i32, x: i32) {
         let value = ((x - left) as f32 / travel.max(1) as f32).clamp(0.0, 1.0);
         self.track.insert(id.to_string(), value);
@@ -518,7 +567,12 @@ fn set_track_from_left(&mut self, id: &str, left: i32, travel: i32, x: i32) {
                 self.menu_open = if self.menu_open == Some(*index) { None } else { Some(*index) };
                 self.menu_hover = None;
             }
-            Action::MenuItem { .. } => {
+            Action::MenuItem { index } => {
+                // 查看 menu: 工具栏 / 状态栏 are checkable toggles.
+                if self.menu_open == Some(2) && *index < 2 {
+                    let entry = self.menu_checked.entry((2, *index)).or_insert(true);
+                    *entry = !*entry;
+                }
                 self.menu_open = None;
                 self.menu_hover = None;
             }

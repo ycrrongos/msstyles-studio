@@ -682,6 +682,7 @@ fn handle_http(
             let state_arg: Option<i32> = query_get(query, "state").and_then(|v| v.parse().ok());
             let scene_arg = query_get(query, "scene");
             let value_arg = query_get(query, "value");
+            let delta_arg: Option<i32> = query_get(query, "delta").and_then(|v| v.parse().ok());
             let mut guard = match state.lock() {
                 Ok(g) => g,
                 Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
@@ -691,7 +692,16 @@ fn handle_http(
             };
             let changed = loaded
                 .session
-                .event(&event, x, y, &key, state_arg, scene_arg.as_deref(), value_arg.as_deref());
+                .event(
+                    &event,
+                    x,
+                    y,
+                    &key,
+                    state_arg,
+                    scene_arg.as_deref(),
+                    value_arg.as_deref(),
+                    delta_arg,
+                );
             let mut json = loaded.session.payload();
             // `changed` lets the UI skip decoding an identical PNG.
             json.insert_str(1, &format!("\"changed\":{changed},"));

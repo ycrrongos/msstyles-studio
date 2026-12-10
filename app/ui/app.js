@@ -214,6 +214,24 @@ function updateStageInfo() {
 
 // --- hit testing -----------------------------------------------------------
 
+let holdTimer = null;
+let holdInterval = null;
+
+function stopHold() {
+  clearTimeout(holdTimer);
+  clearInterval(holdInterval);
+  holdTimer = null;
+  holdInterval = null;
+}
+
+// Holding a scrollbar arrow/page button auto-repeats, like Win32.
+function startHold() {
+  stopHold();
+  holdTimer = setTimeout(() => {
+    holdInterval = setInterval(() => sendEvent("repeat", -1, -1), 80);
+  }, 450);
+}
+
 function canvasPoint(event) {
   const img = el("canvas");
   const rect = img.getBoundingClientRect();
@@ -587,15 +605,32 @@ function bind() {
     state.selected = region;
     if (region) placeBox(el("selection"), region);
     sendEvent("down", point.x, point.y);
+    startHold();
     event.preventDefault();
   });
 
   stage.addEventListener("mouseup", (event) => {
+    stopHold();
     const point = canvasPoint(event);
     if (!point) return;
     state.loadPropsAfterUp = true;
     sendEvent("up", point.x, point.y);
   });
+
+  el("canvas").addEventListener(
+    "wheel",
+    (event) => {
+      if (!state.payload) return;
+      const point = canvasPoint(event);
+      if (!point) return;
+      event.preventDefault();
+      sendEvent("wheel", point.x, point.y, { delta: Math.sign(event.deltaY) });
+    },
+    { passive: false }
+  );
+
+  stage.addEventListener("mouseleave", stopHold);
+  window.addEventListener("mouseup", stopHold);
 
   window.addEventListener("keydown", (event) => {
     if (event.target && ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) return;
