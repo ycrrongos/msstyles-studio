@@ -1,0 +1,17 @@
+[package]
+name = "msstyles-studio-app"
+description = "msstyles studio desktop shell"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+
+[build-dependencies]
+tauri-build = { version = "=2.7.6", features = [] }
+
+[dependencies]
+studio-core = { path = "../../crates/studio-core" }
+tauri = { version = "=2.12.7", features = [] }
+
+# Standalone workspace: the desktop shell pins Tauri's dependency graph, which
+# is separate from the core workspace (whose lock only contains `png`).
+[workspace]

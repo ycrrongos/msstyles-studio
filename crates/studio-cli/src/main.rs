@@ -94,6 +94,27 @@ fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
+        "serve" => {
+            let mut port: u16 = 43130;
+            let mut file: Option<PathBuf> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--port" => {
+                        i += 1;
+                        port = args
+                            .get(i)
+                            .ok_or("--port 需要端口号")?
+                            .parse()
+                            .map_err(|_| "--port 必须是数字")?;
+                    }
+                    other if other.starts_with("--") => return Err(format!("未知参数 {other}")),
+                    other => file = Some(PathBuf::from(other)),
+                }
+                i += 1;
+            }
+            serve(port, file)
+        }
         "preview" => {
             let mut file: Option<PathBuf> = None;
             let mut scene_name = "window".to_string();
@@ -193,6 +214,7 @@ fn print_usage() {
          \x20 studio classes <file.msstyles>\n\
          \x20 studio props <file.msstyles> --tsv <out.tsv>   （与参考实现逐行对比用）\n\
          \x20 studio preview <file.msstyles> [--scene window|controls] --out <png> [--regions <json>]\n\
+         \x20 studio serve [file.msstyles] [--port 43130]   （本地预览服务，浏览器打开）\n\
          \x20 studio image <file.msstyles> --id <n> --out <png>\n\
          \n\
          --json     输出完整机器可读模型（类/部件/状态/属性）\n\
@@ -526,6 +548,223 @@ fn write_regions_json(scene: &studio_core::render::Scene, kind: &str, path: &std
     }
     out.push_str("]}");
     std::fs::write(path, out).map_err(|e| e.to_string())
+}
+
+// --- local preview server ----------------------------------------------------
+//
+// The Tauri shell and this server share the same UI files and the same JSON
+// payload builders (`studio_core::web`). This mode exists because WebView2
+// environment creation fails with `os error 5` in some restricted sessions;
+// a browser tab needs nothing but TCP.
+
+const UI_INDEX: &str = include_str!("../../../app/ui/index.html");
+const UI_APP_JS: &str = include_str!("../../../app/ui/app.js");
+const UI_STYLE_CSS: &str = include_str!("../../../app/ui/style.css");
+
+struct LoadedStyle {
+    path: String,
+    style: VisualStyle,
+}
+
+fn serve(port: u16, initial: Option<PathBuf>) -> Result<(), String> {
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    let state: Arc<Mutex<Option<LoadedStyle>>> = Arc::new(Mutex::new(None));
+
+    if let Some(path) = initial {
+        let style = VisualStyle::from_file(&path).map_err(|e| e.to_string())?;
+        println!(
+            "已载入 {}（{}，{} 类 / {} 属性）",
+            path.display(),
+            style.platform,
+            style.stats.classes,
+            style.stats.properties
+        );
+        *state.lock().map_err(|_| "状态锁失效")? = Some(LoadedStyle {
+            path: path.display().to_string(),
+            style,
+        });
+    }
+
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("无法监听 127.0.0.1:{port}：{e}"))?;
+    println!("预览服务已启动：http://127.0.0.1:{port}/  （Ctrl+C 退出）");
+
+    for stream in listener.incoming().flatten() {
+        let state = Arc::clone(&state);
+        std::thread::spawn(move || {
+            let _ = handle_http(stream, &state);
+        });
+    }
+    Ok(())
+}
+
+fn handle_http(
+    mut stream: std::net::TcpStream,
+    state: &std::sync::Arc<std::sync::Mutex<Option<LoadedStyle>>>,
+) -> std::io::Result<()> {
+    use std::io::Read;
+
+    let mut buf = [0u8; 16384];
+    let n = stream.read(&mut buf)?;
+    let request = String::from_utf8_lossy(&buf[..n]);
+    let line = request.lines().next().unwrap_or("");
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("/");
+    if method != "GET" {
+        return respond(&mut stream, 405, "text/plain; charset=utf-8", b"method not allowed");
+    }
+
+    let (path, query) = match target.split_once('?') {
+        Some((p, q)) => (p, q),
+        None => (target, ""),
+    };
+
+    match path {
+        "/" | "/index.html" => respond(&mut stream, 200, "text/html; charset=utf-8", UI_INDEX.as_bytes()),
+        "/app.js" => respond(&mut stream, 200, "text/javascript; charset=utf-8", UI_APP_JS.as_bytes()),
+        "/style.css" => respond(&mut stream, 200, "text/css; charset=utf-8", UI_STYLE_CSS.as_bytes()),
+        "/api/samples" => {
+            let dir = std::env::var("STUDIO_FIXTURES").unwrap_or_else(|_| "fixtures".to_string());
+            let json = studio_core::web::samples_json(std::path::Path::new(&dir));
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
+        "/api/open" => {
+            let Some(path) = query_get(query, "path") else {
+                return respond(&mut stream, 400, "text/plain; charset=utf-8", "missing path".as_bytes());
+            };
+            match VisualStyle::from_file(&path) {
+                Ok(style) => {
+                    let json = studio_core::web::summary_json(&path, &style);
+                    match state.lock() {
+                        Ok(mut guard) => {
+                            *guard = Some(LoadedStyle { path, style });
+                        }
+                        Err(_) => {
+                            return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes())
+                        }
+                    }
+                    respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+                }
+                Err(error) => respond(
+                    &mut stream,
+                    500,
+                    "text/plain; charset=utf-8",
+                    error.to_string().as_bytes(),
+                ),
+            }
+        }
+        "/api/preview" => {
+            let scene_name = query_get(query, "scene").unwrap_or_else(|| "window".to_string());
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let scene = match scene_name.as_str() {
+                "controls" => studio_core::render::controls_scene(&loaded.style),
+                _ => studio_core::render::window_scene(&loaded.style),
+            };
+            match studio_core::web::preview_json(&scene) {
+                Ok(json) => respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes()),
+                Err(error) => respond(&mut stream, 500, "text/plain; charset=utf-8", error.as_bytes()),
+            }
+        }
+        "/api/props" => {
+            let class = query_get(query, "class").unwrap_or_default();
+            let part: i32 = query_get(query, "part").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let state_id: i32 = query_get(query, "stateId").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let json = studio_core::web::props_json(&loaded.style, &class, part, state_id);
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
+        other => respond(&mut stream, 404, "text/plain; charset=utf-8", format!("not found: {other}").as_bytes()),
+    }
+}
+
+fn respond(
+    stream: &mut std::net::TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        _ => "Internal Server Error",
+    };
+    let header = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+fn query_get(query: &str, key: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        if percent_decode(k) == key {
+            return Some(percent_decode(v));
+        }
+    }
+    None
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hi = hex_value(bytes[i + 1]);
+                let lo = hex_value(bytes[i + 2]);
+                if let (Some(hi), Some(lo)) = (hi, lo) {
+                    out.push(hi << 4 | lo);
+                    i += 3;
+                    continue;
+                }
+                out.push(b'%');
+                i += 1;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn quote_list(items: &[String]) -> String {    let inner: Vec<String> = items.iter().map(|s| quote(s)).collect();

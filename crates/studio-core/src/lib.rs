@@ -7,6 +7,7 @@ pub mod platform;
 pub mod render;
 pub mod tables;
 pub mod vista;
+pub mod web;
 
 pub use color::{Color, Margins, Rect};
 pub use platform::Platform;

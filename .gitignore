@@ -20,3 +20,6 @@
 
 # æ¸²æŸ“/è°ƒè¯•çš„ä¸´æ—¶äº§ç‰©
 /work/
+
+# Tauri Éú³ÉµÄÈ¨ÏŞ schema
+/app/src-tauri/gen/

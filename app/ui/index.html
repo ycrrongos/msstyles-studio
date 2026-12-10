@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>msstyles studio</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <strong>msstyles studio</strong>
+        <span class="tag">M1 · 只读预览</span>
+      </div>
+      <div class="open-row">
+        <input id="path" type="text" spellcheck="false" placeholder="C:\Windows\Resources\Themes\aero\aero.msstyles" />
+        <button id="open" class="primary">打开</button>
+      </div>
+      <div id="samples" class="samples"></div>
+    </header>
+
+    <main class="layout">
+      <section class="stage-pane">
+        <div class="stage-toolbar">
+          <div class="scene-tabs" role="tablist">
+            <button class="scene-tab active" data-scene="window">窗口</button>
+            <button class="scene-tab" data-scene="controls">控件</button>
+          </div>
+          <div id="stage-info" class="stage-info">未打开主题</div>
+        </div>
+        <div class="stage-wrap" id="stage-wrap">
+          <div class="stage" id="stage">
+            <img id="canvas" alt="预览" draggable="false" />
+            <div id="text-layer" class="text-layer"></div>
+            <div id="hover" class="hover-box hidden"></div>
+            <div id="selection" class="selection-box hidden"></div>
+            <div id="hint" class="stage-hint">打开一个 .msstyles 开始</div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="inspector">
+        <div class="inspector-head">
+          <div>
+            <div class="eyebrow">Inspector</div>
+            <div id="sel-title" class="sel-title">未选中元素</div>
+            <div id="sel-sub" class="sel-sub">在预览里悬停高亮，点击选中</div>
+          </div>
+        </div>
+        <div id="props" class="props"></div>
+      </aside>
+    </main>
+
+    <footer class="statusbar">
+      <span id="status-file">—</span>
+      <span id="status-stats"></span>
+      <span id="status-hover" class="muted"></span>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>

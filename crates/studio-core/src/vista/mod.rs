@@ -322,12 +322,83 @@ impl VisualStyle {
         self.classes.iter().find(|c| c.name == name)
     }
 
+    /// Effective properties for a part/state, with the same fallback chain the
+    /// renderer uses: class part 0/state 0 → part state 0 → requested state.
+    /// The returned `source` says which level supplied the value, which is what
+    /// the inspector shows as "inherited from".
+    pub fn effective_props(
+        &self,
+        class: &str,
+        part_id: i32,
+        state_id: i32,
+    ) -> Vec<(&StyleProperty, PropSource)> {
+        let Some(class) = self.class_by_name(class) else {
+            return Vec::new();
+        };
+        let Some(part) = class.parts.get(&part_id) else {
+            return Vec::new();
+        };
+        let mut merged: BTreeMap<i32, (&StyleProperty, PropSource)> = BTreeMap::new();
+        if let Some(common) = class.parts.get(&0).and_then(|p| p.states.get(&0)) {
+            for index in &common.properties {
+                let prop = &self.properties[*index];
+                merged.insert(prop.header.name_id, (prop, PropSource::Class));
+            }
+        }
+        if let Some(part_common) = part.states.get(&0) {
+            for index in &part_common.properties {
+                let prop = &self.properties[*index];
+                merged.insert(prop.header.name_id, (prop, PropSource::Part));
+            }
+        }
+        if let Some(state) = part.states.get(&state_id) {
+            for index in &state.properties {
+                let prop = &self.properties[*index];
+                merged.insert(prop.header.name_id, (prop, PropSource::State));
+            }
+        }
+        merged.into_values().collect()
+    }
+
+    /// Effective property map, convenient for the renderer.
+    pub fn effective_prop_map(
+        &self,
+        class: &str,
+        part_id: i32,
+        state_id: i32,
+    ) -> BTreeMap<i32, &StyleProperty> {
+        self.effective_props(class, part_id, state_id)
+            .into_iter()
+            .map(|(prop, _)| (prop.header.name_id, prop))
+            .collect()
+    }
+
     pub fn resource_summary(&self) -> Vec<(String, usize)> {
         let mut map: BTreeMap<String, usize> = BTreeMap::new();
         for r in &self.resources.resources {
             *map.entry(r.kind.to_string()).or_default() += 1;
         }
         map.into_iter().collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PropSource {
+    /// Inherited from the class' part 0 / state 0 ("Common Properties").
+    Class,
+    /// Inherited from the part's state 0 ("Common").
+    Part,
+    /// Defined on the requested state itself.
+    State,
+}
+
+impl PropSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PropSource::Class => "class",
+            PropSource::Part => "part",
+            PropSource::State => "state",
+        }
     }
 }
 

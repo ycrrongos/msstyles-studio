@@ -134,29 +134,7 @@ impl Scene {
             return false;
         };
         let state = part.states.get(&state_id).or_else(|| part.states.get(&0));
-
-        let mut resolved: BTreeMap<i32, &StyleProperty> = BTreeMap::new();
-        // Lowest priority first: class-wide part 0/state 0, then part state 0,
-        // then the requested state.
-        if let Some(common) = class.parts.get(&0).and_then(|p| p.states.get(&0)) {
-            for index in &common.properties {
-                let prop = &style.properties[*index];
-                resolved.insert(prop.header.name_id, prop);
-            }
-        }
-        if let Some(part_common) = part.states.get(&0) {
-            for index in &part_common.properties {
-                let prop = &style.properties[*index];
-                resolved.insert(prop.header.name_id, prop);
-            }
-        }
-        if let Some(state) = state {
-            for index in &state.properties {
-                let prop = &style.properties[*index];
-                resolved.insert(prop.header.name_id, prop);
-            }
-        }
-
+        let resolved = style.effective_prop_map(class_name, part_id, state_id);
         let mut used = Vec::new();
         let bg_type = enum_of(resolved.get(&ids::BGTYPE)).unwrap_or(2);
         let alpha = int_of(resolved.get(&ids::ALPHALEVEL)).unwrap_or(255).clamp(0, 255) as u8;
