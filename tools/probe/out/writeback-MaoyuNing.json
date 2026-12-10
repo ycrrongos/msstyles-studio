@@ -1,0 +1,37 @@
+﻿{
+    "source":  "C:\\NaOS\\QingChenWindows\\sg11\\MaoyuNing\\Themes\\MaoyuNing\\MaoyuNing.msstyles",
+    "workCopy":  "C:\\NaOS\\msstyles-studio\\tools\\probe\\out\\probe-MaoyuNing.msstyles",
+    "fileLengthBefore":  1462928,
+    "fileLengthAfter":  1462784,
+    "overlayBefore":  144,
+    "overlayAfter":  0,
+    "signatureMagicBefore":  "0x84692426",
+    "signatureMagicAfter":  "0x00000000",
+    "entriesBefore":  1386,
+    "entriesAfter":  1386,
+    "inventoryDiffCount":  0,
+    "inventoryDiffs":  [
+
+                       ],
+    "cmapClassesBefore":  374,
+    "cmapClassesAfter":  374,
+    "writesOk":  {
+                     "variant":  true,
+                     "imageA":  true,
+                     "imageB":  true,
+                     "endUpdate":  true
+                 },
+    "variantIdentical":  true,
+    "amapIdentical":  true,
+    "swappedPair":  {
+                        "a":  "570",
+                        "b":  "719",
+                        "size":  120
+                    },
+    "imageSwapped":  true,
+    "peLoadsAsDataFile":  true,
+    "notVerified":  [
+                        "uxtheme 是否接受改写后的文件（需应用主题，M5）",
+                        "属性流语义是否仍可被 msstyleEditor 解析（需 M1 解析器）"
+                    ]
+}

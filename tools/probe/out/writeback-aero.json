@@ -1,0 +1,37 @@
+﻿{
+    "source":  "C:\\NaOS\\QingChenWindows\\baseline\\tree\\Windows\\Resources\\Themes\\aero\\aero.msstyles",
+    "workCopy":  "C:\\NaOS\\msstyles-studio\\tools\\probe\\out\\probe-aero.msstyles",
+    "fileLengthBefore":  1491088,
+    "fileLengthAfter":  1490944,
+    "overlayBefore":  144,
+    "overlayAfter":  0,
+    "signatureMagicBefore":  "0x84692426",
+    "signatureMagicAfter":  "0x44415058",
+    "entriesBefore":  1283,
+    "entriesAfter":  1283,
+    "inventoryDiffCount":  0,
+    "inventoryDiffs":  [
+
+                       ],
+    "cmapClassesBefore":  338,
+    "cmapClassesAfter":  338,
+    "writesOk":  {
+                     "variant":  true,
+                     "imageA":  true,
+                     "imageB":  true,
+                     "endUpdate":  true
+                 },
+    "variantIdentical":  true,
+    "amapIdentical":  true,
+    "swappedPair":  {
+                        "a":  "686",
+                        "b":  "1071",
+                        "size":  119
+                    },
+    "imageSwapped":  true,
+    "peLoadsAsDataFile":  true,
+    "notVerified":  [
+                        "uxtheme 是否接受改写后的文件（需应用主题，M5）",
+                        "属性流语义是否仍可被 msstyleEditor 解析（需 M1 解析器）"
+                    ]
+}

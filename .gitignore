@@ -1,0 +1,18 @@
+# 上游参考源码（只读，不进版本库）
+/refs/
+
+# 真实主题样本体积大且有版权，不进版本库
+/fixtures/
+*.msstyles
+
+# 构建产物
+/target/
+/app/node_modules/
+/app/dist/
+/app/src-tauri/target/
+/tools/export-tables/out/*.exe
+/tools/export-tables/out/*.pdb
+/tools/probe/out/*.msstyles
+
+# 工具输出（保留 JSON 报告，忽略二进制）
+/tools/probe/out/*.bin
