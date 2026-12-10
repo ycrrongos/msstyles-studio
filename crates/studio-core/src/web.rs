@@ -89,7 +89,8 @@ pub fn preview_json(scene: &Scene) -> Result<String, String> {
 
 pub fn props_json(style: &VisualStyle, class: &str, part: i32, state_id: i32) -> String {
     format!(
-        "{{\"properties\":{}}}",
+        "{{\"classHelp\":{},\"properties\":{}}}",
+        json_str(crate::help::class_help(class).unwrap_or("")),
         props_array(style, class, part, state_id)
     )
 }
@@ -107,13 +108,23 @@ pub fn props_array(style: &VisualStyle, class: &str, part: i32, state_id: i32) -
             .property_name(prop.header.name_id)
             .map(str::to_string)
             .unwrap_or_else(|| format!("#{}", prop.header.name_id));
+        let value_zh = match &prop.value {
+            PropValue::Enum(v) => tables
+                .enum_list_for(prop.header.name_id)
+                .and_then(|list| list.iter().find(|e| e.value == *v))
+                .and_then(|e| crate::help::enum_value_help(&e.name)),
+            _ => None,
+        };
         let _ = write!(
             out,
-            "{{\"nameId\":{},\"name\":{},\"type\":{},\"value\":{},\"source\":{}}}",
+            "{{\"nameId\":{},\"name\":{},\"type\":{},\"typeZh\":{},\"value\":{},\"valueZh\":{},\"help\":{},\"source\":{}}}",
             prop.header.name_id,
             json_str(&name),
             json_str(prop.value.type_name()),
+            json_str(crate::help::type_help(prop.value.type_name())),
             json_str(&value_display(&prop.value, prop.header.name_id, tables)),
+            json_opt(value_zh),
+            json_str(crate::help::property_help(&name).unwrap_or("")),
             json_str(source.as_str()),
         );
     }
@@ -174,8 +185,11 @@ fn value_display(value: &PropValue, name_id: i32, tables: &Tables) -> String {
     }
 }
 
-pub fn json_str(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
+fn json_opt(value: Option<&str>) -> String {
+    value.map(json_str).unwrap_or_else(|| "null".to_string())
+}
+
+pub fn json_str(value: &str) -> String {    let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for c in value.chars() {
         match c {
@@ -194,8 +208,33 @@ pub fn json_str(value: &str) -> String {
     out
 }
 
-pub fn base64(data: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/// Decodes standard base64 (padding optional). Used by the image editor POST.
+pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in input.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b'\r' | b'\n' | b' ' | b'\t' => continue,
+            other => return Err(format!("非法 base64 字符 0x{other:02x}")),
+        } as u32;
+        buffer = (buffer << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+        }
+    }
+    Ok(out)
+}
+
+pub fn base64(data: &[u8]) -> String {    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
     for chunk in data.chunks(3) {
         let b0 = chunk[0] as u32;
@@ -226,5 +265,19 @@ mod tests {
     #[test]
     fn json_str_escapes() {
         assert_eq!(json_str("a\"b\\c\n"), "\"a\\\"b\\\\c\\n\"");
+    }
+}
+
+#[cfg(test)]
+mod roundtrip_tests {
+    use super::*;
+
+    #[test]
+    fn base64_roundtrips() {
+        for data in [b"".as_slice(), b"f".as_slice(), b"foobar".as_slice(), &[0u8, 255, 128, 7]] {
+            let encoded = base64(data);
+            assert_eq!(base64_decode(&encoded).unwrap(), data);
+        }
+        assert!(base64_decode("!!!!").is_err());
     }
 }

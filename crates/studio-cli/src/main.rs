@@ -120,12 +120,17 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut scene_name = "window".to_string();
             let mut out: Option<PathBuf> = None;
             let mut regions: Option<PathBuf> = None;
+            let mut frame = "basic".to_string();
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
                     "--scene" => {
                         i += 1;
                         scene_name = args.get(i).ok_or("--scene 需要 window 或 controls")?.clone();
+                    }
+                    "--frame" => {
+                        i += 1;
+                        frame = args.get(i).ok_or("--frame 需要 basic 或 modern")?.clone();
                     }
                     "--out" => {
                         i += 1;
@@ -144,6 +149,8 @@ fn run(args: &[String]) -> Result<(), String> {
             let out = out.ok_or("preview 需要 --out <out.png>")?;
             let style = VisualStyle::from_file(&file).map_err(|e| e.to_string())?;
             let ui = studio_core::render::UiState::demo_defaults();
+            let mut ui = ui;
+            ui.set_frame(studio_core::render::ui::FrameStyle::from_name(&frame));
             let scene = match scene_name.as_str() {
                 "window" => studio_core::render::window_scene(&style, &ui),
                 "controls" => studio_core::render::controls_scene(&style, &ui),
@@ -603,22 +610,16 @@ fn handle_http(
     mut stream: std::net::TcpStream,
     state: &std::sync::Arc<std::sync::Mutex<Option<LoadedStyle>>>,
 ) -> std::io::Result<()> {
-    use std::io::Read;
-    let mut buf = [0u8; 16384];
-    let n = stream.read(&mut buf)?;
-    let request = String::from_utf8_lossy(&buf[..n]);
-    let line = request.lines().next().unwrap_or("");
-    let mut parts = line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let target = parts.next().unwrap_or("/");
-    if method != "GET" {
-        return respond(&mut stream, 405, "text/plain; charset=utf-8", b"method not allowed");
-    }
+    let (method, target, body) = read_request(&mut stream)?;
 
     let (path, query) = match target.split_once('?') {
         Some((p, q)) => (p, q),
-        None => (target, ""),
+        None => (target.as_str(), ""),
     };
+    let is_post = method == "POST";
+    if !is_post && method != "GET" {
+        return respond(&mut stream, 405, "text/plain; charset=utf-8", b"method not allowed");
+    }
 
     match path {
         "/" | "/index.html" => respond(&mut stream, 200, "text/html; charset=utf-8", UI_INDEX.as_bytes()),
@@ -674,6 +675,7 @@ fn handle_http(
             let key = query_get(query, "key").unwrap_or_default();
             let state_arg: Option<i32> = query_get(query, "state").and_then(|v| v.parse().ok());
             let scene_arg = query_get(query, "scene");
+            let value_arg = query_get(query, "value");
             let mut guard = match state.lock() {
                 Ok(g) => g,
                 Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
@@ -683,7 +685,7 @@ fn handle_http(
             };
             let changed = loaded
                 .session
-                .event(&event, x, y, &key, state_arg, scene_arg.as_deref());
+                .event(&event, x, y, &key, state_arg, scene_arg.as_deref(), value_arg.as_deref());
             let mut json = loaded.session.payload();
             // `changed` lets the UI skip decoding an identical PNG.
             json.insert_str(1, &format!("\"changed\":{changed},"));
@@ -703,8 +705,150 @@ fn handle_http(
             let json = studio_core::web::props_json(&loaded.session.style, &class, part, state_id);
             respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
+        "/api/images" => {
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let images = studio_core::images::list_images(&loaded.session.style);
+            let mut json = String::from("{\"images\":[");
+            for (i, meta) in images.iter().enumerate() {
+                if i > 0 {
+                    json.push(',');
+                }
+                json.push_str(&format!(
+                    "{{\"id\":{},\"width\":{},\"height\":{},\"bytes\":{}}}",
+                    meta.id, meta.width, meta.height, meta.bytes
+                ));
+            }
+            json.push_str("]}");
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
+        "/api/image" => {
+            let id: i32 = query_get(query, "id").and_then(|v| v.parse().ok()).unwrap_or(-1);
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let Some(png) = studio_core::images::image_png(&loaded.session.style, id) else {
+                return respond(&mut stream, 404, "text/plain; charset=utf-8", "没有这张图片".as_bytes());
+            };
+            let (width, height) = match studio_core::render::decode_png(&png) {
+                Ok(bitmap) => (bitmap.width, bitmap.height),
+                Err(error) => {
+                    return respond(&mut stream, 500, "text/plain; charset=utf-8", error.to_string().as_bytes())
+                }
+            };
+            let json = format!(
+                "{{\"id\":{},\"width\":{},\"height\":{},\"png\":\"data:image/png;base64,{}\"}}",
+                id,
+                width,
+                height,
+                studio_core::web::base64(&png)
+            );
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
+        "/api/image_save" if is_post => {
+            let text = String::from_utf8_lossy(&body);
+            let Some(id) = json_number(&text, "id") else {
+                return respond(&mut stream, 400, "text/plain; charset=utf-8", "missing id".as_bytes());
+            };
+            let Some(data_url) = json_string(&text, "png") else {
+                return respond(&mut stream, 400, "text/plain; charset=utf-8", "missing png".as_bytes());
+            };
+            let base64 = data_url.split_once(',').map(|(_, b)| b).unwrap_or(&data_url);
+            let bytes = match studio_core::web::base64_decode(base64) {
+                Ok(bytes) => bytes,
+                Err(error) => return respond(&mut stream, 400, "text/plain; charset=utf-8", error.as_bytes()),
+            };
+            let mut guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_mut() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let path = std::path::PathBuf::from(&loaded.session.path);
+            let lang = studio_core::images::image_language(&loaded.session.style, id);
+            if let Err(error) = studio_core::images::save_image(&path, id, &bytes, lang) {
+                return respond(&mut stream, 500, "text/plain; charset=utf-8", error.as_bytes());
+            }
+            if let Err(error) = loaded.session.reload() {
+                return respond(&mut stream, 500, "text/plain; charset=utf-8", error.as_bytes());
+            }
+            let mut json = loaded.session.payload();
+            json.insert_str(1, "\"saved\":true,");
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
         other => respond(&mut stream, 404, "text/plain; charset=utf-8", format!("not found: {other}").as_bytes()),
     }
+}
+
+/// Reads one HTTP request (headers + body by Content-Length). The image editor
+/// posts PNG data, so the body can be a few megabytes.
+fn read_request(stream: &mut std::net::TcpStream) -> std::io::Result<(String, String, Vec<u8>)> {
+    use std::io::Read;
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+            let header_len = pos + 4;
+            let headers = String::from_utf8_lossy(&buffer[..header_len]).to_string();
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let lower = line.to_ascii_lowercase();
+                    lower
+                        .strip_prefix("content-length:")
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            while buffer.len() < header_len + content_length {
+                let n = stream.read(&mut chunk)?;
+                if n == 0 {
+                    break;
+                }
+                buffer.extend_from_slice(&chunk[..n]);
+            }
+            let body = buffer[header_len..].to_vec();
+            let line = headers.lines().next().unwrap_or("").to_string();
+            let mut parts = line.split_whitespace();
+            let method = parts.next().unwrap_or("").to_string();
+            let target = parts.next().unwrap_or("/").to_string();
+            return Ok((method, target, body));
+        }
+        if buffer.len() > 16 * 1024 * 1024 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "request too large"));
+        }
+    }
+    Ok((String::new(), "/".to_string(), Vec::new()))
+}
+
+fn json_number(text: &str, key: &str) -> Option<i32> {
+    let marker = format!("\"{key}\":");
+    let start = text.find(&marker)? + marker.len();
+    let rest = text[start..].trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+    digits.parse().ok()
+}
+
+fn json_string(text: &str, key: &str) -> Option<String> {
+    let marker = format!("\"{key}\":\"");
+    let start = text.find(&marker)? + marker.len();
+    let rest = &text[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
 }
 
 fn respond(

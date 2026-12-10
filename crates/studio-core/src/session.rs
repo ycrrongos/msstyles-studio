@@ -41,11 +41,18 @@ pub struct Session {
 
 impl Session {
     pub fn new(style: VisualStyle, path: String) -> Session {
+        let has_dwm = style.class_by_name("DWMWindow").is_some();
+        let mut ui = UiState::demo_defaults();
+        ui.set_frame(if has_dwm {
+            crate::render::ui::FrameStyle::Modern
+        } else {
+            crate::render::ui::FrameStyle::Basic
+        });
         let mut session = Session {
             style,
             path,
             kind: SceneKind::Controls,
-            ui: UiState::demo_defaults(),
+            ui,
             scene: Scene::new(1, 1, crate::color::Color::BLACK),
         };
         session.rebuild();
@@ -63,16 +70,26 @@ impl Session {
         &self.scene
     }
 
+    /// Re-reads the file after it was modified on disk, keeping the scene kind,
+    /// frame style and interactive state.
+    pub fn reload(&mut self) -> Result<(), String> {
+        let style = VisualStyle::from_file(&self.path).map_err(|e| e.to_string())?;
+        self.style = style;
+        self.rebuild();
+        Ok(())
+    }
+
     /// Wrapper with the rendered preview and (when E is active) the inspector
     /// payload, so the UI can update both from one request.
     pub fn payload(&self) -> String {
         let preview = web::preview_json(&self.scene).unwrap_or_else(|e| format!("{{\"error\":{}}}", web::json_str(&e)));
         let inspect = self.inspect_json().unwrap_or_else(|| "null".to_string());
         format!(
-            "{{\"preview\":{},\"inspect\":{},\"scene\":{},\"widget\":{}}}",
+            "{{\"preview\":{},\"inspect\":{},\"scene\":{},\"frame\":{},\"widget\":{}}}",
             preview,
             inspect,
             web::json_str(self.kind.as_str()),
+            web::json_str(self.ui.frame_style().as_str()),
             web::json_str(self.ui.hover().unwrap_or(""))
         )
     }
@@ -98,9 +115,10 @@ impl Session {
         let mut out = String::new();
         let _ = write!(
             out,
-            "{{\"widget\":{},\"class\":{},\"part\":{},\"partName\":{},\"state\":{},\"stateName\":{},\"states\":[",
+            "{{\"widget\":{},\"class\":{},\"classHelp\":{},\"part\":{},\"partName\":{},\"state\":{},\"stateName\":{},\"states\":[",
             web::json_str(&region.widget.as_ref().map(|w| w.id.clone()).unwrap_or_default()),
             web::json_str(&region.class),
+            web::json_str(crate::help::class_help(&region.class).unwrap_or("")),
             region.part,
             web::json_str(&region.part_name),
             current,
@@ -119,9 +137,10 @@ impl Session {
             first = false;
             let _ = write!(
                 out,
-                "{{\"id\":{},\"name\":{},\"current\":{}}}",
+                "{{\"id\":{},\"name\":{},\"zh\":{},\"current\":{}}}",
                 state.id,
                 web::json_str(&state.name),
+                web::json_str(crate::help::state_help(&state.name).unwrap_or("")),
                 state.id == current
             );
         }
@@ -140,6 +159,7 @@ impl Session {
         key: &str,
         state: Option<i32>,
         scene: Option<&str>,
+        value: Option<&str>,
     ) -> bool {
         let changed = match event {
             "move" => {
@@ -178,6 +198,10 @@ impl Session {
             "reset" => {
                 self.ui.reset();
                 true
+            }
+            "frame" => {
+                let style = crate::render::ui::FrameStyle::from_name(value.unwrap_or("modern"));
+                self.ui.set_frame(style)
             }
             _ => false,
         };

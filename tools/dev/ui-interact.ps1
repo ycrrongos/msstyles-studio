@@ -98,13 +98,14 @@ try {
     $ws.ConnectAsync([Uri]$page.webSocketDebuggerUrl, [Threading.CancellationToken]::None).Wait(5000) | Out-Null
     Start-Sleep -Milliseconds 4000
 
-    $rectJson = Eval $ws 10 "JSON.stringify((() => { const r = document.getElementById('canvas').getBoundingClientRect(); return { l: r.left, t: r.top }; })())"
+    $rectJson = Eval $ws 10 "JSON.stringify((() => { const r = document.getElementById('canvas').getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width }; })())"
     $rect = $rectJson | ConvertFrom-Json
     if (-not $rect) { throw "canvas not ready" }
-    $px = [int]($rect.l + $cp.x)
-    $py = [int]($rect.t + $cp.y)
-    $tx = [int]($rect.l + $tp.x)
-    $ty = [int]($rect.t + $tp.y)
+    $scale = $rect.w / 980.0
+    $px = [int]($rect.l + $cp.x * $scale)
+    $py = [int]($rect.t + $cp.y * $scale)
+    $tx = [int]($rect.l + $tp.x * $scale)
+    $ty = [int]($rect.t + $tp.y * $scale)
 
     Mouse $ws 11 'mouseMoved' $px $py
     Start-Sleep -Milliseconds 600

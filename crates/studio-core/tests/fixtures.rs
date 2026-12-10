@@ -160,3 +160,32 @@ fn all_fixtures_render_both_scenes() {
         assert!(png.len() > 1000);
     }
 }
+
+#[test]
+fn both_window_frames_render() {
+    let style = VisualStyle::from_file(fixture("aero-26100.msstyles")).expect("parse aero");
+    let mut ui = UiState::demo_defaults();
+
+    ui.set_frame(studio_core::render::ui::FrameStyle::Basic);
+    let basic = studio_core::render::window_scene(&style, &ui);
+    assert!(basic.regions.iter().any(|r| r.class == "Window"));
+    assert!(!basic.regions.iter().any(|r| r.class == "DWMWindow"));
+
+    ui.set_frame(studio_core::render::ui::FrameStyle::Modern);
+    let modern = studio_core::render::window_scene(&style, &ui);
+    assert!(modern.regions.iter().any(|r| r.class == "DWMWindow"));
+    assert!(modern
+        .regions
+        .iter()
+        .any(|r| r.widget.as_ref().map(|w| w.id.as_str()) == Some("cap_close")));
+}
+
+#[test]
+fn image_resources_list_and_decode() {
+    let style = VisualStyle::from_file(fixture("aero-26100.msstyles")).expect("parse aero");
+    let images = studio_core::images::list_images(&style);
+    assert!(images.len() > 1000, "images={}", images.len());
+    let png = studio_core::images::image_png(&style, 526).expect("image 526");
+    let bitmap = studio_core::render::decode_png(&png).expect("decode exported png");
+    assert_eq!((bitmap.width, bitmap.height), (13, 66));
+}

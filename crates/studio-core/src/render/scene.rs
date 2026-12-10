@@ -33,6 +33,11 @@ pub mod ids {
     pub const TRANSPARENT: i32 = 2201;
     pub const BORDERONLY: i32 = 2203;
     pub const FONT: i32 = 210;
+    /// `ATLASRECT` (8002): the part's rectangle inside the atlas image.
+    pub const ATLASRECT: i32 = 8002;
+    /// `ATLASIMAGE` / `IMAGEATLAS` (8000 / 213): id of the STREAM atlas.
+    pub const ATLASIMAGE: i32 = 8000;
+    pub const IMAGEATLAS: i32 = 213;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -266,44 +271,74 @@ impl Scene {
         alpha: u8,
         used: &mut Vec<i32>,
     ) -> bool {
+        // Vista+/Win10 DWM parts live in a shared atlas: the part carries
+        // ATLASRECT (where it sits) and IMAGEATLAS (which STREAM). Everything
+        // else uses a standalone IMAGE resource.
+        let atlas_rect = rect_of(resolved.get(&ids::ATLASRECT));
+        let atlas_id = stream_of(resolved.get(&ids::ATLASIMAGE))
+            .or_else(|| stream_of(resolved.get(&ids::IMAGEATLAS)));
         let image_id = match resolved.get(&ids::IMAGEFILE) {
             Some(p) => image_id_of(p),
             None => resolved.get(&ids::IMAGEFILE1).and_then(|p| image_id_of(p)),
         };
-        let Some(image_id) = image_id else {
-            return false;
-        };
-        used.push(ids::IMAGEFILE);
 
-        if !self.image_cache.lock().unwrap().contains_key(&image_id) {
-            let Some(data) = style.image(image_id) else {
+        let (cache_key, source) = match (atlas_rect, atlas_id) {
+            (Some(area), Some(atlas)) => {
+                used.push(ids::ATLASRECT);
+                used.push(ids::IMAGEATLAS);
+                // Stream bitmaps are cached under a negative key so they cannot
+                // collide with IMAGE resource ids.
+                (-atlas, area)
+            }
+            _ => {
+                let Some(image_id) = image_id else {
+                    return false;
+                };
+                used.push(ids::IMAGEFILE);
+                (image_id, Rect::new(0, 0, 0, 0))
+            }
+        };
+
+        if !self.image_cache.lock().unwrap().contains_key(&cache_key) {
+            let data = if cache_key >= 0 {
+                style.image(cache_key)
+            } else {
+                style.stream(-cache_key)
+            };
+            let Some(data) = data else {
                 return false;
             };
             let Ok(bitmap) = decode_png(data) else {
                 return false;
             };
-            self.image_cache.lock().unwrap().insert(image_id, bitmap);
+            self.image_cache.lock().unwrap().insert(cache_key, bitmap);
         }
         let cache = self.image_cache.lock().unwrap();
-        let Some(bitmap) = cache.get(&image_id) else {
+        let Some(bitmap) = cache.get(&cache_key) else {
             return false;
         };
 
         let image_count = int_of(resolved.get(&ids::IMAGECOUNT)).unwrap_or(1).max(1);
         let layout_vertical = enum_of(resolved.get(&ids::IMAGELAYOUT)).unwrap_or(0) == 0;
 
-        let mut src = Rect::new(0, 0, bitmap.width as i32, bitmap.height as i32);
+        // `source` is the atlas rectangle, or the whole image for IMAGEFILE.
+        let mut area = if source.is_empty() {
+            Rect::new(0, 0, bitmap.width as i32, bitmap.height as i32)
+        } else {
+            source
+        };
+        // Slice multi-state strips inside the area.
         if image_count > 1 {
+            let index = if state_id > 0 { (state_id - 1).min(image_count - 1) } else { 0 };
             if layout_vertical {
-                let slice = bitmap.height as i32 / image_count;
-                let index = if state_id > 0 { (state_id - 1).min(image_count - 1) } else { 0 };
-                src = Rect::new(0, slice * index, bitmap.width as i32, slice * (index + 1));
+                let slice = area.height() / image_count;
+                area = Rect::new(area.left, area.top + slice * index, area.right, area.top + slice * (index + 1));
             } else {
-                let slice = bitmap.width as i32 / image_count;
-                let index = if state_id > 0 { (state_id - 1).min(image_count - 1) } else { 0 };
-                src = Rect::new(slice * index, 0, slice * (index + 1), bitmap.height as i32);
+                let slice = area.width() / image_count;
+                area = Rect::new(area.left + slice * index, area.top, area.left + slice * (index + 1), area.bottom);
             }
         }
+        let src = area;
 
         let sizing_type = enum_of(resolved.get(&ids::SIZINGTYPE)).unwrap_or(0);
         let margins = margins_of(resolved.get(&ids::SIZINGMARGINS)).unwrap_or_default();
@@ -401,6 +436,20 @@ fn margins_of(prop: Option<&&StyleProperty>) -> Option<Margins> {
 fn image_id_of(prop: &StyleProperty) -> Option<i32> {
     match prop.value {
         PropValue::Image(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn stream_of(prop: Option<&&StyleProperty>) -> Option<i32> {
+    match prop?.value {
+        PropValue::DiskStream(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn rect_of(prop: Option<&&StyleProperty>) -> Option<Rect> {
+    match prop?.value {
+        PropValue::Rect(rect) => Some(rect),
         _ => None,
     }
 }

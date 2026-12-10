@@ -21,10 +21,12 @@ const el = (id) => document.getElementById(id);
 const state = {
   summary: null,
   scene: "controls",
+  frame: "modern",
   payload: null,
   selected: null,
   inspect: null,
   loadPropsAfterUp: false,
+  scale: 1,
 };
 
 function toast(message) {
@@ -102,6 +104,10 @@ function applyPayload(data) {
     state.scene = data.scene;
     syncSceneTabs();
   }
+  if (data.frame && data.frame !== state.frame) {
+    state.frame = data.frame;
+    syncFrameTabs();
+  }
 
   if (state.inspect) {
     const region = regionForWidget(state.inspect.widget);
@@ -139,6 +145,22 @@ function renderCanvas(preview) {
   el("stage").style.height = preview.height + "px";
   el("hint").classList.add("hidden");
   renderTexts(preview.texts || []);
+  fitStage();
+}
+
+// Scale the whole stage to fit the pane. The canvas keeps its pixel size for
+// hit testing (getBoundingClientRect already includes the transform).
+function fitStage() {
+  if (!state.payload) return;
+  const wrap = el("stage-wrap");
+  const availW = Math.max(240, wrap.clientWidth - 40);
+  const availH = Math.max(240, wrap.clientHeight - 40);
+  const scale = Math.min(1, availW / state.payload.width, availH / state.payload.height);
+  state.scale = scale;
+  el("stage").style.transform = `scale(${scale})`;
+  const scaler = el("stage-scaler");
+  scaler.style.width = Math.round(state.payload.width * scale) + "px";
+  scaler.style.height = Math.round(state.payload.height * scale) + "px";
 }
 
 function renderTexts(texts) {
@@ -225,6 +247,7 @@ function describe(region) {
 function resetInspector() {
   el("sel-title").textContent = "未选中元素";
   el("sel-sub").textContent = "悬停高亮；点击按控件逻辑操作；按 E 查看全部样式";
+  el("sel-help").textContent = "";
   el("states").classList.add("hidden");
   el("states").innerHTML = "";
   el("props").innerHTML =
@@ -237,14 +260,15 @@ function renderInspect(inspect) {
   const current = inspect.states.find((s) => s.id === inspect.state);
   el("sel-sub").textContent =
     `${inspect.widget} · 当前样式 ${current ? current.name : inspect.state} (#${inspect.state}) · part ${inspect.part}`;
+  el("sel-help").textContent = inspect.classHelp || "";
 
   const box = el("states");
   box.innerHTML = "";
   for (const st of inspect.states) {
     const chip = document.createElement("button");
     chip.className = "chip" + (st.current ? " current" : "");
-    chip.textContent = st.name;
-    chip.title = `预览 ${st.name} (#${st.id})`;
+    chip.textContent = st.zh ? `${st.name} · ${st.zh}` : st.name;
+    chip.title = `预览 ${st.name}${st.zh ? "（" + st.zh + "）" : ""} (#${st.id})`;
     chip.addEventListener("click", () => sendEvent("state", -1, -1, { state: st.id }));
     box.appendChild(chip);
   }
@@ -262,14 +286,20 @@ function renderProps(properties) {
   for (const prop of properties) {
     const row = document.createElement("div");
     row.className = "prop " + (prop.source || "");
+    const value = prop.valueZh || prop.value;
+    const raw = prop.valueZh ? ` · ${prop.value}` : "";
+    const imageId = prop.type === "image" ? parseInt(String(prop.value).replace("#", ""), 10) : NaN;
     row.innerHTML = `
       <div class="name">${escapeHtml(prop.name || "#" + prop.nameId)}</div>
-      <div class="value">${escapeHtml(prop.value)}</div>
+      <div class="value">${escapeHtml(value)}</div>
       <div class="meta">
         <span class="badge">${escapeHtml(prop.source)}</span>
         <span>#${prop.nameId}</span>
-        <span>${escapeHtml(prop.type)}</span>
-      </div>`;
+        <span>${escapeHtml(prop.typeZh || prop.type)}</span>
+        ${raw ? `<span class="raw">${escapeHtml(raw)}</span>` : ""}
+        ${Number.isFinite(imageId) ? `<button class="edit-img" data-id="${imageId}">编辑图片</button>` : ""}
+      </div>
+      ${prop.help ? `<div class="help">${escapeHtml(prop.help)}</div>` : ""}`;
     box.appendChild(row);
   }
 }
@@ -279,6 +309,7 @@ async function loadProps(region) {
     const data = JSON.parse(
       await call("props", { class: region.class, part: region.part, stateId: region.state })
     );
+    el("sel-help").textContent = data.classHelp || "";
     renderProps(data.properties);
   } catch (error) {
     el("props").innerHTML = `<div class="empty">${escapeHtml(String(error))}</div>`;
@@ -299,6 +330,12 @@ function syncSceneTabs() {
   });
 }
 
+function syncFrameTabs() {
+  document.querySelectorAll(".frame-tab").forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.frame === state.frame);
+  });
+}
+
 function bind() {
   el("open").addEventListener("click", () => {
     const path = el("path").value.trim();
@@ -314,6 +351,19 @@ function bind() {
       resetInspector();
       sendEvent("scene", -1, -1, { scene: tab.dataset.scene });
     });
+  });
+
+  document.querySelectorAll(".frame-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      if (!state.summary) return;
+      state.selected = null;
+      sendEvent("frame", -1, -1, { value: tab.dataset.frame });
+    });
+  });
+
+  window.addEventListener("resize", () => {
+    clearTimeout(state.resizeTimer);
+    state.resizeTimer = setTimeout(fitStage, 120);
   });
 
   const stage = el("stage");
@@ -364,11 +414,117 @@ function bind() {
       sendEvent("key", -1, -1, { key: "Escape" });
     }
   });
+
+  bindEditor();
+}
+
+function bindEditor() {
+  el("open-editor").addEventListener("click", () => openEditor());
+  el("editor-close").addEventListener("click", closeEditor);
+  el("editor").addEventListener("mousedown", (event) => {
+    if (event.target === el("editor")) closeEditor();
+  });
+  el("editor-select").addEventListener("change", (event) => {
+    loadEditorImage(event.target.value).catch((error) => {
+      el("editor-status").textContent = String(error);
+    });
+  });
+  for (const key of ["brightness", "contrast", "saturate"]) {
+    el(`adj-${key}`).addEventListener("input", () => {
+      updateFilterLabels();
+      drawEditor();
+      drawPreview();
+    });
+  }
+  el("editor-reset").addEventListener("click", () => {
+    el("adj-brightness").value = 100;
+    el("adj-contrast").value = 100;
+    el("adj-saturate").value = 100;
+    updateFilterLabels();
+    drawEditor();
+    drawPreview();
+  });
+  for (const key of ["m-left", "m-top", "m-right", "m-bottom"]) {
+    el(key).addEventListener("change", () => {
+      readMarginInputs();
+      drawOverlay();
+      drawPreview();
+    });
+  }
+  el("editor-file").addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const image = new Image();
+    image.src = URL.createObjectURL(file);
+    await image.decode();
+    editor.image = image;
+    editor.width = image.width;
+    editor.height = image.height;
+    const canvas = el("editor-canvas");
+    const overlay = el("editor-overlay");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    overlay.width = image.width;
+    overlay.height = image.height;
+    el("editor-size").textContent = `${image.width} × ${image.height}`;
+    drawEditor();
+    drawOverlay();
+    drawPreview();
+  });
+  el("editor-export").addEventListener("click", exportEditorImage);
+  el("editor-save").addEventListener("click", saveEditorImage);
+
+  const overlay = el("editor-overlay");
+  overlay.addEventListener("mousedown", (event) => {
+    const point = editorPoint(event);
+    if (!point) return;
+    const { width, height } = editor;
+    const distances = [
+      ["left", point.x],
+      ["right", width - point.x],
+      ["top", point.y],
+      ["bottom", height - point.y],
+    ];
+    distances.sort((a, b) => a[1] - b[1]);
+    editor.drag = distances[0][0];
+    event.preventDefault();
+  });
+  window.addEventListener("mousemove", (event) => {
+    if (!editor.drag) return;
+    const point = editorPoint(event);
+    if (!point) return;
+    const { width, height } = editor;
+    if (editor.drag === "left") editor.margins.left = Math.max(0, Math.min(width, Math.round(point.x)));
+    if (editor.drag === "right") editor.margins.right = Math.max(0, Math.min(width, Math.round(width - point.x)));
+    if (editor.drag === "top") editor.margins.top = Math.max(0, Math.min(height, Math.round(point.y)));
+    if (editor.drag === "bottom") editor.margins.bottom = Math.max(0, Math.min(height, Math.round(height - point.y)));
+    syncMarginInputs();
+    drawOverlay();
+    drawPreview();
+  });
+  window.addEventListener("mouseup", () => {
+    editor.drag = null;
+  });
+  el("props").addEventListener("click", (event) => {
+    const button = event.target.closest(".edit-img");
+    if (button) openEditor(Number(button.dataset.id));
+  });
+}
+
+function editorPoint(event) {
+  const overlay = el("editor-overlay");
+  const rect = overlay.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * overlay.width,
+    y: ((event.clientY - rect.top) / rect.height) * overlay.height,
+  };
 }
 
 async function boot() {
   bind();
   syncSceneTabs();
+  syncFrameTabs();
   if (!tauriInvoke && location.protocol === "file:") {
     toast("请用 cargo run 或 studio serve 启动，而不是直接打开 index.html");
     return;
@@ -392,3 +548,235 @@ async function boot() {
 }
 
 boot();
+
+// --- image editor ----------------------------------------------------------
+//
+// A small canvas editor tailored to msstyles: 9-slice margins with draggable
+// guides, live 9-slice preview, colour adjustments and saving straight back
+// into the IMAGE resource (server re-premultiplies and replaces one resource).
+
+const editor = {
+  id: null,
+  image: null,
+  width: 0,
+  height: 0,
+  margins: { left: 0, top: 0, right: 0, bottom: 0 },
+  drag: null,
+  images: null,
+};
+
+function editorFilter() {
+  const b = el("adj-brightness").value;
+  const c = el("adj-contrast").value;
+  const s = el("adj-saturate").value;
+  return `brightness(${b}%) contrast(${c}%) saturate(${s}%)`;
+}
+
+function updateFilterLabels() {
+  el("adj-brightness-v").textContent = el("adj-brightness").value + "%";
+  el("adj-contrast-v").textContent = el("adj-contrast").value + "%";
+  el("adj-saturate-v").textContent = el("adj-saturate").value + "%";
+}
+
+async function openEditor(id) {
+  el("editor").classList.remove("hidden");
+  try {
+    if (!editor.images) {
+      const data = JSON.parse(await call("images"));
+      editor.images = data.images || [];
+      const select = el("editor-select");
+      select.innerHTML = "";
+      for (const image of editor.images) {
+        const option = document.createElement("option");
+        option.value = image.id;
+        option.textContent = `IMAGE #${image.id} · ${image.width}×${image.height}`;
+        select.appendChild(option);
+      }
+    }
+    let target = id;
+    if (!target && state.selected) {
+      target = await imageIdForSelection();
+    }
+    if (!target) target = editor.images.length ? editor.images[0].id : null;
+    if (!target) {
+      el("editor-status").textContent = "这个主题没有可编辑的 IMAGE 资源";
+      return;
+    }
+    el("editor-select").value = String(target);
+    await loadEditorImage(target);
+    if (state.selected) await marginsFromSelection();
+  } catch (error) {
+    el("editor-status").textContent = String(error);
+  }
+}
+
+async function imageIdForSelection() {
+  if (!state.selected) return null;
+  const data = JSON.parse(
+    await call("props", { class: state.selected.class, part: state.selected.part, stateId: state.selected.state })
+  );
+  const prop = (data.properties || []).find((p) => p.type === "image");
+  if (!prop) return null;
+  const value = String(prop.value || "").replace("#", "");
+  return Number(value) || null;
+}
+
+async function marginsFromSelection() {
+  if (!state.selected) return;
+  const data = JSON.parse(
+    await call("props", { class: state.selected.class, part: state.selected.part, stateId: state.selected.state })
+  );
+  const prop = (data.properties || []).find((p) => p.name === "SIZINGMARGINS" || p.name === "CONTENTMARGINS");
+  if (!prop) return;
+  const parts = String(prop.value).split(",").map((v) => parseInt(v.trim(), 10) || 0);
+  if (parts.length !== 4) return;
+  // raw order is left, top, right, bottom
+  editor.margins = { left: parts[0], top: parts[1], right: parts[2], bottom: parts[3] };
+  syncMarginInputs();
+  drawOverlay();
+  drawPreview();
+}
+
+async function loadEditorImage(id) {
+  editor.id = Number(id);
+  const data = JSON.parse(await call("image", { id: editor.id }));
+  const image = new Image();
+  image.src = data.png;
+  await image.decode();
+  editor.image = image;
+  editor.width = data.width;
+  editor.height = data.height;
+  el("editor-title").textContent = `IMAGE #${editor.id}`;
+  el("editor-size").textContent = `${data.width} × ${data.height}`;
+  el("editor-canvas").width = data.width;
+  el("editor-canvas").height = data.height;
+  el("editor-overlay").width = data.width;
+  el("editor-overlay").height = data.height;
+  editor.margins = { left: 0, top: 0, right: 0, bottom: 0 };
+  syncMarginInputs();
+  drawEditor();
+  drawOverlay();
+  drawPreview();
+  el("editor-status").textContent = "";
+}
+
+function drawEditor() {
+  const canvas = el("editor-canvas");
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.filter = editorFilter();
+  ctx.drawImage(editor.image, 0, 0);
+  ctx.filter = "none";
+}
+
+function syncMarginInputs() {
+  el("m-left").value = editor.margins.left;
+  el("m-top").value = editor.margins.top;
+  el("m-right").value = editor.margins.right;
+  el("m-bottom").value = editor.margins.bottom;
+}
+
+function readMarginInputs() {
+  editor.margins = {
+    left: Math.max(0, parseInt(el("m-left").value, 10) || 0),
+    top: Math.max(0, parseInt(el("m-top").value, 10) || 0),
+    right: Math.max(0, parseInt(el("m-right").value, 10) || 0),
+    bottom: Math.max(0, parseInt(el("m-bottom").value, 10) || 0),
+  };
+}
+
+function drawOverlay() {
+  const canvas = el("editor-overlay");
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const { left, top, right, bottom } = editor.margins;
+  ctx.strokeStyle = "#4aa3ff";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  if (left > 0) { ctx.moveTo(left + 0.5, 0); ctx.lineTo(left + 0.5, canvas.height); }
+  if (right > 0) { ctx.moveTo(canvas.width - right - 0.5, 0); ctx.lineTo(canvas.width - right - 0.5, canvas.height); }
+  if (top > 0) { ctx.moveTo(0, top + 0.5); ctx.lineTo(canvas.width, top + 0.5); }
+  if (bottom > 0) { ctx.moveTo(0, canvas.height - bottom - 0.5); ctx.lineTo(canvas.width, canvas.height - bottom - 0.5); }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#4aa3ff";
+  for (const [x, y] of [[left, top], [canvas.width - right, top], [left, canvas.height - bottom], [canvas.width - right, canvas.height - bottom]]) {
+    ctx.fillRect(x - 2, y - 2, 4, 4);
+  }
+}
+
+// Nine-slice the current image into the preview box.
+function drawPreview() {
+  const canvas = el("preview-canvas");
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#f0f0f0";
+  ctx.fillRect(0, 0, w, h);
+  if (!editor.image) return;
+  const m = editor.margins;
+  const iw = editor.width;
+  const ih = editor.height;
+  const L = Math.min(m.left, iw), R = Math.min(m.right, iw), T = Math.min(m.top, ih), B = Math.min(m.bottom, ih);
+  const dst = { x: 10, y: 10, w: w - 20, h: h - 20 };
+  ctx.filter = editorFilter();
+  const xs = [0, L, iw - R, iw];
+  const ys = [0, T, ih - B, ih];
+  const dxs = [dst.x, dst.x + L, dst.x + dst.w - R, dst.x + dst.w];
+  const dys = [dst.y, dst.y + T, dst.y + dst.h - B, dst.y + dst.h];
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      const sw = xs[c + 1] - xs[c];
+      const sh = ys[r + 1] - ys[r];
+      if (sw <= 0 || sh <= 0) continue;
+      ctx.drawImage(editor.image, xs[c], ys[r], sw, sh, dxs[c], dys[r], dxs[c + 1] - dxs[c], dys[r + 1] - dys[r]);
+    }
+  }
+  ctx.filter = "none";
+}
+
+function exportedPng() {
+  const out = document.createElement("canvas");
+  out.width = editor.width;
+  out.height = editor.height;
+  const ctx = out.getContext("2d");
+  ctx.filter = editorFilter();
+  ctx.drawImage(editor.image, 0, 0);
+  ctx.filter = "none";
+  return out.toDataURL("image/png");
+}
+
+async function saveEditorImage() {
+  if (!editor.id) return;
+  el("editor-status").textContent = "保存中…";
+  try {
+    const png = exportedPng();
+    const data = JSON.parse(
+      await fetch("/api/image_save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: editor.id, png }),
+      }).then((r) => {
+        if (!r.ok) throw new Error("保存失败：" + r.status);
+        return r.text();
+      })
+    );
+    applyPayload(data);
+    el("editor-status").textContent = `已保存 IMAGE #${editor.id}（原文件备份为 .msstyles.bak）`;
+  } catch (error) {
+    el("editor-status").textContent = String(error);
+  }
+}
+
+function exportEditorImage() {
+  const link = document.createElement("a");
+  link.download = `image-${editor.id}.png`;
+  link.href = exportedPng();
+  link.click();
+}
+
+function closeEditor() {
+  el("editor").classList.add("hidden");
+}

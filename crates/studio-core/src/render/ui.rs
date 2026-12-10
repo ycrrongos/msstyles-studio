@@ -10,6 +10,34 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::color::Rect;
 use crate::render::scene::Region;
 
+/// Which window frame to compose.
+///
+/// Windows has two: the classic uxtheme frame (`Window` class, used by Basic
+/// themes and non-composited windows) and the DWM-composited frame
+/// (`DWMWindow` class, used by the modern Windows 10/11 frame with its atlas
+/// parts and glyphs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameStyle {
+    Basic,
+    Modern,
+}
+
+impl FrameStyle {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FrameStyle::Basic => "basic",
+            FrameStyle::Modern => "modern",
+        }
+    }
+
+    pub fn from_name(name: &str) -> FrameStyle {
+        match name {
+            "basic" => FrameStyle::Basic,
+            _ => FrameStyle::Modern,
+        }
+    }
+}
+
 /// What a click on this region does, following the Win32 control semantics.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -82,6 +110,7 @@ pub struct UiState {
     track: BTreeMap<String, f32>,
     spin: BTreeMap<String, i32>,
     edit_focus: Option<String>,
+    frame: FrameStyle,
     inspect: Option<String>,
     forced_state: Option<i32>,
     drag: Option<(String, Drag)>,
@@ -108,6 +137,7 @@ impl Default for UiState {
             track: BTreeMap::new(),
             spin: BTreeMap::new(),
             edit_focus: None,
+            frame: FrameStyle::Basic,
             inspect: None,
             forced_state: None,
             drag: None,
@@ -154,6 +184,19 @@ impl UiState {
 
     pub fn forced_state(&self) -> Option<i32> {
         self.forced_state
+    }
+
+    pub fn frame_style(&self) -> FrameStyle {
+        self.frame
+    }
+
+    pub fn set_frame(&mut self, frame: FrameStyle) -> bool {
+        if self.frame == frame {
+            false
+        } else {
+            self.frame = frame;
+            true
+        }
     }
 
     pub fn tab_index(&self) -> usize {

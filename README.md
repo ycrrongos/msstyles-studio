@@ -3,34 +3,37 @@
 Windows 10/11 主题（`.msstyles`，Vista+ 格式）可视化编辑器：在合成预览里点某个元素，就改这个元素。
 
 - 方案与里程碑：[`docs/方案.md`](docs/方案.md)
-- 当前阶段：**M2 进行中**
+- 当前阶段：**M3 起步**（预览 / 检查 / 图片编辑已可用）
   - 解析：三份真实主题与 msstyleEditor 参考实现**逐属性一致**（9071 / 11576 / 5316 条）
-  - 控件预览：对照 msstyleEditor 的 Control Demo 补齐全部常用控件，点击按 Windows 逻辑操作
-  - E 检查：光标停在控件上按 `E`，右侧列出该控件的**全部状态样式**，点任意状态即可单独预览
-  - 待做：变体切换、属性编辑与写回（M3）、图片替换（M4）、CLI 批量（M5）
+  - 控件预览：对照 msstyleEditor 的 Control Demo 补齐常用控件，点击按 Windows 逻辑操作
+  - 两种窗口框架：Windows Basic（`Window`）与现代 DWM（`DWMWindow`，图集部件）都能预览并一键切换
+  - E 检查：右侧列出该控件的全部状态样式，点任意状态单独预览；每个属性带中文说明
+  - 图片编辑：九宫格边距、9 宫格预览、亮度/对比度/饱和度、替换图片、保存回 `.msstyles`（自动备份）
 
-![控件预览与 E 检查](docs/images/ui-controls.png)
+![控件预览与属性讲解](docs/images/inspector-help.png)
 
 ## 目录
 
 ```
 crates/
   studio-pe/               PE 资源读取（移植自 themeloom-pe，MIT）
-  studio-core/             解析 + 模型 + 数据表 + 渲染 + 交互状态机 + 预览载荷
+  studio-core/             解析 + 模型 + 数据表 + 渲染 + 交互 + 图片读写 + 预览载荷
     data/tables.json       msstyleEditor 数据表导出（构建时嵌入）
+    src/help.rs            属性/枚举/状态/类的中文说明
+    src/images.rs          IMAGE 列表、导出、UpdateResource 写回
     src/vista/             CMAP、属性流、类/部件/状态树
-    src/render/            画布、图片解码、九宫格、控件场景、UiState
-    src/session.rs         载入的主题 + 交互状态 + 场景缓存
+    src/render/            画布、图片解码、九宫格、控件场景、UiState、图集
+    src/session.rs         主题 + 交互状态 + 场景缓存 + 重载
     src/web.rs             前端 JSON 载荷（Tauri 与本地服务共用）
   studio-cli/              `studio` 命令行（inspect / props / preview / serve / image）
 app/
-  ui/                      预览界面（纯 HTML/CSS/JS，两种壳共用）
+  ui/                      预览与图片编辑界面（纯 HTML/CSS/JS，两种壳共用）
   src-tauri/               Tauri 桌面壳（Rust）
 tools/
   export-tables/           从 msstyleEditor 导出类/部件/状态/属性/枚举数据表
   probe/                   PE 资源遍历、写回路线实测
   ref-dump/                编译 libmsstyle 得到的参考转储器 + 逐行对比脚本
-  dev/                     启动脚本、无头浏览器点击/按键探针
+  dev/                     启动脚本、无头浏览器点击/按键/编辑器探针
 docs/                      方案、进度与界面截图
 refs/                      上游参考源码（gitignore，只读）
 fixtures/                  真实主题样本（gitignore）
@@ -56,60 +59,64 @@ cargo run -p studio-cli -- inspect fixtures\MaoyuNing.msstyles --class Window --
 # 与参考实现逐属性对比（需要 refs/msstyleEditor 与 Roslyn csc）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\ref-dump\compare.ps1
 
-# 离线渲染预览图与命中区域 JSON
-cargo run -p studio-cli -- preview fixtures\aero-26100.msstyles --scene controls --out work\controls.png --regions work\regions.json
+# 离线渲染预览：两种场景 + 两种窗口框架
+cargo run -p studio-cli -- preview fixtures\aero-26100.msstyles --scene controls --out work\controls.png
+cargo run -p studio-cli -- preview fixtures\aero-26100.msstyles --scene window --frame modern --out work\modern.png
+cargo run -p studio-cli -- preview fixtures\aero-26100.msstyles --scene window --frame basic --out work\basic.png
 
 # 导出某张图（调试图片解码/预乘 alpha）
 cargo run -p studio-cli -- image fixtures\aero-26100.msstyles --id 1291 --out work\img.png
 ```
 
-## 控件预览
+## 两种窗口框架
 
-控件清单对照 [msstyleEditor](https://github.com/nptr/msstyleEditor) 自带的 Control Demo
-（`Dialogs/ControlDemoDialog.cs`：真实 WinForms 控件 + 当前系统主题），并参考
-[HO-COOH/Win32ControlsGallery](https://github.com/HO-COOH/Win32ControlsGallery) 的控件覆盖：
+Windows 10/11 的 msstyles 里同时有两套外框：
 
-| 分组 | 控件 |
-|---|---|
-| 按钮 | Pushbutton（标准/禁用/默认）、CommandLink、Radio（未选/已选/禁用）、Checkbox（四种状态 + 三态） |
-| 输入 | Edit（normal/disabled/password/readonly，点击获得焦点边框）、Combobox（可编辑/列表/简单，展开选择）、Spinner（GroupBox 内） |
-| 范围 | 水平/垂直滚动条（箭头/轨道/拖动滑块）、TrackBar（点击/拖动） |
-| 进度 | Progressbar：Normal / Error / Paused / Marquee |
-| 列表 | Listbox、ListView（表头 + 行选择）、TreeView（展开/折叠 + 行选择） |
-| 容器 | TabControl（4 页，点击切换）、菜单栏（点开下拉、悬停切换菜单）、工具栏、状态栏、Link |
+| 框架 | 类 | 组成 | 场景 |
+|---|---|---|---|
+| 经典 / Basic | `Window` | CAPTION、FRAMELEFT/RIGHT/BOTTOM、标题按钮 | Windows Basic（无 DWM 合成）、经典应用 |
+| 现代 / DWM | `DWMWindow` | TOPFRAME/LEFTFRAME、阴影、BUTTONACTIVECAPTION、CLOSEGLYPH96/120/144/192 | Win10/11 由 DWM 合成的现代外框 |
 
-交互按 Win32 语义实现（状态机在 `studio-core/src/render/ui.rs`）：
+现代的部件来自**图集**：类 part 0 的 `IMAGEATLAS` 指向 STREAM（aero 是 #1348），每个部件用 `ATLASRECT`
+指定图集里的位置，再按 `IMAGECOUNT` 切帧、按 DPI 选字形。渲染器已经支持这条路径。
 
-- 悬停 → `HOT`，按下 → `PRESSED`，松开且在同一个控件上才触发（Win32 按钮语义）；
-- Checkbox 两态切换，三态按 未选 → 已选 → 混合 循环；Radio 同组互斥；
-- 点击选项卡切换页面；Combobox 点箭头展开、点条目选中并收起；
-- 滚动条箭头滚一行、轨道滚一页、拖动滑块连续滚动；TrackBar 点击/拖动设置数值；
-- 菜单：点开下拉，打开状态下悬停其他菜单会切换（与 Windows 一致）；
-- 每个控件都会产出带 `widget` id 的命中区域，前端只做坐标命中，不重复解释主题。
+- 工具栏“现代框架 / Basic 框架”一键切换，控件页和窗口页都会跟着换；
+- 打开主题时若存在 `DWMWindow`，默认用现代框架，否则退回 Basic；
+- 命令行：`preview --frame basic|modern`。
 
-### E：查看这个控件的全部样式
+![现代 DWM 框架](docs/images/frame-modern.png)
+![Windows Basic 框架](docs/images/frame-basic.png)
 
-光标停在某个控件上按 **E**，右侧进入检查模式：
+（截图是 `MaoyuNing`：它的现代框架图集本身就是 macOS 风格三色圆点，预览如实画出。）
 
-- 显示 `class.part`、控件 id、当前状态；
-- 列出该部件的**所有状态**（例如 `Button.CHECKBOX` 21 个：UNCHECKEDNORMAL/HOT/PRESSED/DISABLED、CHECKED*、MIXED*、IMPLICIT*、EXCLUDED*……），当前状态高亮；
-- 点任意状态，预览里这个控件就按该状态重绘（不影响它的交互状态），用于逐个对照样式；
-- 同时列出该状态下的全部属性与来源（`state` / `part` / `class` 三级继承）；
-- `Esc` 或再按 `E` 退出。
+## 属性讲解
 
-![离线渲染的控件页](docs/images/preview-controls-raw.png)
+- Inspector 每个属性一行中文说明，例如 `SIZINGMARGINS` → “九宫格边距（左、上、右、下）：四边保持原样，只拉伸中间”；
+- 枚举值显示中文（“贴图 / 填充 / 拉伸 / 平铺”），原始值保留在 meta 行；
+- 状态 chip 中英对照（`UNCHECKEDNORMAL · 未勾选`）；选中元素时显示该类是干什么的；
+- 说明来源：`libmsstyle` 自带描述 + Microsoft Learn
+  [Property Identifiers (Windows Controls)](https://learn.microsoft.com/zh-cn/windows/win32/controls/property-typedefs)
+  + 主题制作经验；没有把握的保持原样，不编造。
 
-> 说明：控件背景/边框/图片全部取自被打开的 `.msstyles`。少数部件在主题里只是 1×N 的纯色条
-> （如 Listbox/ListView 的 item），Windows 只把它当选中色用，无法当图片画；这类元素用
-> Windows 默认选中色绘制，但命中区域仍指向真实的类/部件/状态，Inspector 里能看到它的属性。
+## 图片编辑器
 
-无头验收（真实鼠标/键盘事件，不弹窗）：
+调研过的开源网页编辑器：[TOAST UI Image Editor](https://github.com/nhn/tui.image-editor)（MIT，依赖 Fabric.js）、
+[miniPaint](https://github.com/viliusle/miniPaint)（MIT，Photoshop 式）、
+[Fabric.js](https://github.com/fabricjs/fabric.js)（MIT）、
+[DarkroomJS](https://github.com/MattKetmo/darkroomjs)（MIT）。
+它们都是通用图片编辑，不懂九宫格、预乘 alpha、IMAGE 资源编号，所以这里做了一个**专为 msstyles 定制**的
+Canvas 编辑器（零依赖）：
 
-```powershell
-# 先启动 studio serve，再：
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev\ui-interact.ps1 -Screenshot work\ui.png
-# => 点击 checkbox 变 CHECKEDHOT；E 后 21 个状态 chip；点 chip 切到 UNCHECKEDDISABLED；点选项卡切到"列表"
-```
+- 从当前部件或全部 IMAGE（1241 张）里选图；
+- 九宫格边距：输入框 + 画布拖动虚线，实时参考线与角点；
+- 九宫格预览：按边距拉伸到按钮形状，直接看变形；
+- 亮度/对比度/饱和度；替换图片；导出 PNG；
+- **保存到主题**：服务端重新预乘 alpha，用 Win32 `UpdateResource` 只替换这一个 `IMAGE`，首次保存生成
+  `.msstyles.bak`，保存后自动重载刷新预览。
+
+![图片编辑器](docs/images/editor.png)
+
+注意：写回目前仅支持 Windows；属性（颜色/边距/开关）的编辑与 VARIANT 写回是下一步。
 
 ## 界面与桌面壳
 
@@ -160,4 +167,4 @@ $env:LIB = "$msvc\lib\x64;$sdk\Lib\10.0.26100.0\um\x64;$sdk\Lib\10.0.26100.0\ucr
 本项目 MIT。派生自两个 MIT 项目，版权与许可全文见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)：
 
 - [maluramichael/themeloom](https://github.com/maluramichael/themeloom) — PE 资源读取、Scene/Region 预览命中模型、Tauri 单入口
-- [nptr/msstyleEditor](https://github.com/nptr/msstyleEditor) — Vista+ 解析语义、属性与类/部件/状态数据表、绘制判定、Control Demo 控件清单
+- [nptr/msstyleEditor](https://github.com/nptr/msstyleEditor) — Vista+ 解析语义、属性与类/部件/状态数据表、Control Demo 控件清单

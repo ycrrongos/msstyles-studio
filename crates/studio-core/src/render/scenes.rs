@@ -12,9 +12,9 @@
 
 use std::collections::HashMap;
 
-use crate::color::{Color, Rect};
+use crate::color::{Color, Margins, Rect};
 use crate::render::scene::{Align, Region, Scene, TextItem};
-use crate::render::ui::{Action, UiState, Widget};
+use crate::render::ui::{Action, FrameStyle, UiState, Widget};
 use crate::vista::propstream::PropValue;
 use crate::vista::VisualStyle;
 
@@ -155,6 +155,9 @@ impl<'a> Ctx<'a> {
 
 /// Draws the window frame + caption; returns the client rectangle.
 fn window_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
+    if ui.frame_style() == FrameStyle::Modern && c.style.class_by_name("DWMWindow").is_some() {
+        return modern_chrome(c, win, title, ui);
+    }
     let frame = 8;
     let caption = 32;
     let client = Rect::new(win.left + frame, win.top + caption, win.right - frame, win.bottom - frame);
@@ -193,6 +196,75 @@ fn window_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
         c.draw_state("Window", pid, state, rect, widget);
     }
 
+    client
+}
+
+/// Modern (DWM-composited) window frame: rounded corners, thin border and the
+/// `DWMWindow` atlas glyphs for the caption buttons. The caption body itself is
+/// painted by DWM (not by a themed bitmap), so it uses the theme's text colour
+/// plus a neutral surface. Basic themes keep the classic `Window` frame instead.
+fn modern_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
+    let radius = 8;
+    let caption_h = 32;
+    let border = Color::rgb(0xc4, 0xc8, 0xcc);
+    let surface = Color::rgb(0xff, 0xff, 0xff);
+
+    // Soft shadow behind the rounded window.
+    c.scene.canvas.fill_round_rect(
+        Rect::new(win.left - 5, win.top - 3, win.right + 5, win.bottom + 9),
+        radius + 5,
+        Color::rgba(0x00, 0x00, 0x00, 36),
+    );
+    c.scene.canvas.fill_round_rect(win, radius, border);
+    let inner = win.inset(Margins::new(1, 1, 1, 1));
+    c.scene.canvas.fill_round_rect(inner, radius - 1, surface);
+
+    let caption_bottom = inner.top + caption_h;
+    // Title text colour comes from DWMWindow.TOPFRAME(ACTIVE).
+    let text_color = match c
+        .style
+        .effective_prop_map("DWMWindow", 46, 1)
+        .get(&crate::render::scene::ids::TEXTCOLOR)
+        .map(|p| &p.value)
+    {
+        Some(PropValue::Color(color)) => *color,
+        _ => Color::rgb(0x1a, 0x1a, 0x1a),
+    };
+    c.text(
+        Rect::new(inner.left + 14, inner.top + 7, inner.right - 170, caption_bottom - 5),
+        title,
+        text_color,
+        13,
+        false,
+        Align::Left,
+    );
+
+    // Caption buttons: DWMWindow atlas glyphs (96 DPI variants).
+    let glyphs = [
+        ("cap_min", 23, "MINBUTTON", "DWMWindow.BUTTONMINGLYPH96"),
+        ("cap_max", 19, "MAXBUTTON", "DWMWindow.BUTTONMAXGLYPH96"),
+        ("cap_close", 11, "CLOSEBUTTON", "DWMWindow.BUTTONCLOSEGLYPH96"),
+    ];
+    let button_w = 46;
+    let button_h = 30;
+    let gap = 2;
+    for (i, (id, glyph_part, part_name, label)) in glyphs.iter().enumerate() {
+        let right = win.right - 8 - (3 - 1 - i as i32) * (button_w + gap);
+        let rect = Rect::new(right - button_w, inner.top + 1, right, inner.top + 1 + button_h);
+        let state = if ui.is_pressed(id) { 3 } else if ui.is_hover(id) { 2 } else { 1 };
+        if state >= 2 {
+            let bg = if state == 3 { Color::rgb(0xd6, 0xd6, 0xd6) } else { Color::rgb(0xe8, 0xe8, 0xe8) };
+            c.scene.canvas.fill_round_rect(rect, 4, bg);
+        }
+        let widget = c.widget(id, Action::Press, label);
+        // TRUESIZE draws the 16×14 glyph centered in the button rect.
+        c.draw_state("DWMWindow", *glyph_part, state, rect, widget);
+        let _ = (part_name, i);
+    }
+
+    // Client area below the caption.
+    let client = Rect::new(inner.left, caption_bottom, inner.right, inner.bottom);
+    c.scene.canvas.fill_rect(client, Color::rgb(0xf0, 0xf0, 0xf0));
     client
 }
 
@@ -281,13 +353,12 @@ pub fn controls_scene(style: &VisualStyle, ui: &UiState) -> Scene {
     c.draw("Button", "GROUPBOX", "NORMAL", Rect::new(col(0), row2, col(0) + 180, row2 + 78), None);
     c.text(Rect::new(col(0), row2, col(0) + 180, row2 + 16), "分组框", TEXT, 12, false, Align::Center);
     c.text(Rect::new(col(0) + 10, row2 + 24, col(0) + 70, row2 + 40), "Spinner:", TEXT, 12, false, Align::Left);
-    let spin_rect = Rect::new(col(0) + 76, row2 + 22, col(0) + 170, row2 + 46);
+    let spin_rect = Rect::new(col(0) + 76, row2 + 22, col(0) + 158, row2 + 46);
     edit(&mut c, ui, "spin_edit", spin_rect, &ui.spin_value("spin").to_string(), false, false);
-    spin_buttons(&mut c, ui, "spin", Rect::new(col(0) + 170, row2 + 22, col(0) + 186, row2 + 46));
+    spin_buttons(&mut c, ui, "spin", Rect::new(col(0) + 158, row2 + 22, col(0) + 174, row2 + 46));
 
     c.section(col(0), row2 + 90, "Link");
     link(&mut c, "example.com", Rect::new(col(0), row2 + 108, col(0) + 180, row2 + 126));
-
     c.section(col(1), row2, "Progressbar");
     progress(&mut c, ui, "prog_normal", Rect::new(col(1), row2 + 18, col(1) + 150, row2 + 38), 0.7, 1, "Normal");
     progress(&mut c, ui, "prog_error", Rect::new(col(1), row2 + 46, col(1) + 150, row2 + 66), 0.5, 2, "Error");
@@ -307,8 +378,8 @@ pub fn controls_scene(style: &VisualStyle, ui: &UiState) -> Scene {
 
     c.section(col(1), row3, "TrackBar");
     trackbar(&mut c, ui, "trackbar", Rect::new(col(1), row3 + 24, col(1) + 170, row3 + 54));
-    c.section(col(1), row3 + 62, "ScrollBar");
-    scrollbar(&mut c, ui, "scrollbar_h", Rect::new(col(1), row3 + 80, col(1) + 170, row3 + 97), true);
+    c.section(col(1), row3 + 80, "ScrollBar");
+    scrollbar(&mut c, ui, "scrollbar_h", Rect::new(col(1), row3 + 98, col(1) + 170, row3 + 115), true);
     scrollbar(&mut c, ui, "scrollbar_v", Rect::new(col(1) + 184, row3 + 18, col(1) + 201, row3 + 148), false);
 
     c.section(col(2), row3, "Tab");
@@ -405,7 +476,7 @@ fn radio(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect, label: &str, disabled:
     };
     c.draw_state("Button", 2, state, rect, widget);
     c.text(
-        Rect::new(rect.right + 6, rect.top, rect.right + 160, rect.bottom),
+        Rect::new(rect.right + 6, rect.top + 1, rect.right + 160, rect.bottom + 1),
         label,
         if disabled { DISABLED_TEXT } else { TEXT },
         12,
@@ -451,7 +522,7 @@ fn checkbox(
     };
     c.draw_state("Button", 3, state, rect, widget);
     c.text(
-        Rect::new(rect.right + 6, rect.top, rect.right + 160, rect.bottom),
+        Rect::new(rect.right + 6, rect.top + 1, rect.right + 160, rect.bottom + 1),
         label,
         if disabled { DISABLED_TEXT } else { TEXT },
         12,
@@ -587,10 +658,10 @@ fn progress(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect, value: f32, state: 
         c.draw_state("Progress", 5, state, Rect::new(rect.left + 2, rect.top + 2, rect.left + 2 + width, rect.bottom - 2), None);
     }
     c.text(
-        Rect::new(rect.right + 8, rect.top + 2, rect.right + 100, rect.bottom - 2),
+        Rect::new(rect.right + 6, rect.top + 1, rect.right + 52, rect.bottom - 2),
         label,
         MUTED,
-        11,
+        10,
         false,
         Align::Left,
     );
@@ -639,7 +710,7 @@ fn listbox(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
 fn list_view(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
     c.draw_state("ListView", 0, 0, rect, None);
     let header_h = 26;
-    let columns = [("名称", 0, 100), ("类型", 100, 60), ("大小", 160, 80)];
+    let columns = [("名称", 0, 70), ("类型", 70, 48), ("大小", 118, 58)];
     for (name, x, w) in columns {
         let header = Rect::new(rect.left + x, rect.top, rect.left + x + w, rect.top + header_h);
         c.draw_state("Header", 1, 1, header, None);
@@ -673,9 +744,9 @@ fn list_view(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
             c.scene.canvas.fill_rect(row_rect, HOT_BG);
         }
         c.hit("ListView", 1, state, row_rect, widget);
-        c.text(Rect::new(row_rect.left + 6, y + 4, row_rect.left + 96, y + 22), name, TEXT, 11, false, Align::Left);
-        c.text(Rect::new(row_rect.left + 106, y + 4, row_rect.left + 156, y + 22), kind, MUTED, 11, false, Align::Left);
-        c.text(Rect::new(row_rect.left + 166, y + 4, row_rect.right - 4, y + 22), size, MUTED, 11, false, Align::Right);
+        c.text(Rect::new(row_rect.left + 6, y + 4, row_rect.left + 66, y + 22), name, TEXT, 11, false, Align::Left);
+        c.text(Rect::new(row_rect.left + 74, y + 4, row_rect.left + 116, y + 22), kind, MUTED, 11, false, Align::Left);
+        c.text(Rect::new(row_rect.left + 120, y + 4, row_rect.right - 5, y + 22), size, MUTED, 11, false, Align::Right);
     }
 }
 

@@ -33,7 +33,7 @@ pub fn preview(scene: Option<String>, state: State<'_, AppState>) -> Result<Stri
     let mut guard = state.style.lock().map_err(|_| "状态锁失效")?;
     let loaded = guard.as_mut().ok_or("还没有打开主题")?;
     if let Some(scene) = scene {
-        loaded.session.event("scene", 0, 0, "", None, Some(&scene));
+        loaded.session.event("scene", 0, 0, "", None, Some(&scene), None);
     }
     Ok(loaded.session.payload())
 }
@@ -46,6 +46,7 @@ pub fn ui_event(
     key: Option<String>,
     state_id: Option<i32>,
     scene: Option<String>,
+    value: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let mut guard = state.style.lock().map_err(|_| "状态锁失效")?;
@@ -57,6 +58,7 @@ pub fn ui_event(
         key.as_deref().unwrap_or(""),
         state_id,
         scene.as_deref(),
+        value.as_deref(),
     );
     let mut json = loaded.session.payload();
     json.insert_str(1, &format!("\"changed\":{changed},"));
@@ -118,8 +120,8 @@ mod tests {
             .clone();
         let x = region.rect.left + 4;
         let y = region.rect.top + 4;
-        assert!(session.event("down", x, y, "", None, None));
-        assert!(session.event("up", x, y, "", None, None));
+        assert!(session.event("down", x, y, "", None, None, None));
+        assert!(session.event("up", x, y, "", None, None, None));
         // Rebuild happened; the checkbox is now checked.
         let after = session
             .scene()
