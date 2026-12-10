@@ -1,0 +1,11 @@
+[package]
+name = "studio-core"
+description = "Vista+ msstyles model: PE resources, CMAP, property streams, style table lookup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+studio-pe.workspace = true
+png.workspace = true

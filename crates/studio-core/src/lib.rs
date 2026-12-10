@@ -1,0 +1,14 @@
+//! Core of msstyles-studio: read Vista+ visual styles, expose a
+//! class/part/state/property model, and (later) render preview scenes.
+
+pub mod color;
+pub mod json;
+pub mod platform;
+pub mod render;
+pub mod tables;
+pub mod vista;
+
+pub use color::{Color, Margins, Rect};
+pub use platform::Platform;
+pub use tables::Tables;
+pub use vista::{VistaError, VisualStyle};

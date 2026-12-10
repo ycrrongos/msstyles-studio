@@ -10,9 +10,13 @@
 /app/node_modules/
 /app/dist/
 /app/src-tauri/target/
+
+# 工具输出（保留 JSON 报告，忽略二进制）
 /tools/export-tables/out/*.exe
 /tools/export-tables/out/*.pdb
 /tools/probe/out/*.msstyles
-
-# 工具输出（保留 JSON 报告，忽略二进制）
 /tools/probe/out/*.bin
+/tools/ref-dump/out/
+
+# 渲染/调试的临时产物
+/work/

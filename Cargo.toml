@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/studio-pe", "crates/studio-core", "crates/studio-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+
+[workspace.dependencies]
+studio-pe = { path = "crates/studio-pe" }
+studio-core = { path = "crates/studio-core" }
+png = "0.18"
+
+[profile.release]
+lto = true
+codegen-units = 1

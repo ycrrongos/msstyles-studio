@@ -1,0 +1,551 @@
+//! `studio` — command line front end for msstyles-studio.
+//!
+//! M1 scope: inspect a Vista+ `.msstyles` and print the same class / part /
+//! state / property counts the reference implementation (`libmsstyle`) sees.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use studio_core::tables::Tables;
+use studio_core::vista::propstream::{PropValue, StyleProperty};
+use studio_core::VisualStyle;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("错误：{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    let Some(command) = args.first() else {
+        print_usage();
+        return Ok(());
+    };
+    match command.as_str() {
+        "inspect" => {
+            let mut file: Option<PathBuf> = None;
+            let mut json = false;
+            let mut class: Option<String> = None;
+            let mut show_props = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--json" => json = true,
+                    "--props" => show_props = true,
+                    "--class" => {
+                        i += 1;
+                        class = Some(args.get(i).ok_or("--class 需要类名")?.clone());
+                    }
+                    other if other.starts_with("--") => {
+                        return Err(format!("未知参数 {other}"));
+                    }
+                    other => file = Some(PathBuf::from(other)),
+                }
+                i += 1;
+            }
+            let file = file.ok_or("inspect 需要一个 .msstyles 路径")?;
+            let style = VisualStyle::from_file(&file).map_err(|e| e.to_string())?;
+            if json {
+                print_json(&style, &file);
+            } else {
+                print_human(&style, &file, class.as_deref(), show_props);
+            }
+            Ok(())
+        }
+        "image" => {
+            let mut file: Option<PathBuf> = None;
+            let mut id: Option<i32> = None;
+            let mut out: Option<PathBuf> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--id" => {
+                        i += 1;
+                        id = Some(args.get(i).ok_or("--id 需要图片资源号")?.parse().map_err(|_| "--id 必须是数字")?);
+                    }
+                    "--out" => {
+                        i += 1;
+                        out = Some(PathBuf::from(args.get(i).ok_or("--out 需要输出路径")?));
+                    }
+                    other if other.starts_with("--") => return Err(format!("未知参数 {other}")),
+                    other => file = Some(PathBuf::from(other)),
+                }
+                i += 1;
+            }
+            let file = file.ok_or("image 需要一个 .msstyles 路径")?;
+            let id = id.ok_or("image 需要 --id <资源号>")?;
+            let out = out.ok_or("image 需要 --out <out.png>")?;
+            let style = VisualStyle::from_file(&file).map_err(|e| e.to_string())?;
+            let data = style.image(id).ok_or_else(|| format!("没有 IMAGE 资源 #{id}"))?;
+            let bmp = studio_core::render::decode_png(data).map_err(|e| e.to_string())?;
+            let png = studio_core::render::encode_png(&bmp).map_err(|e| e.to_string())?;
+            std::fs::write(&out, png).map_err(|e| e.to_string())?;
+            println!(
+                "IMAGE #{id}: {}×{}，已写出 {}（原始 {} B）",
+                bmp.width,
+                bmp.height,
+                out.display(),
+                data.len()
+            );
+            Ok(())
+        }
+        "preview" => {
+            let mut file: Option<PathBuf> = None;
+            let mut scene_name = "window".to_string();
+            let mut out: Option<PathBuf> = None;
+            let mut regions: Option<PathBuf> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--scene" => {
+                        i += 1;
+                        scene_name = args.get(i).ok_or("--scene 需要 window 或 controls")?.clone();
+                    }
+                    "--out" => {
+                        i += 1;
+                        out = Some(PathBuf::from(args.get(i).ok_or("--out 需要输出路径")?));
+                    }
+                    "--regions" => {
+                        i += 1;
+                        regions = Some(PathBuf::from(args.get(i).ok_or("--regions 需要输出路径")?));
+                    }
+                    other if other.starts_with("--") => return Err(format!("未知参数 {other}")),
+                    other => file = Some(PathBuf::from(other)),
+                }
+                i += 1;
+            }
+            let file = file.ok_or("preview 需要一个 .msstyles 路径")?;
+            let out = out.ok_or("preview 需要 --out <out.png>")?;
+            let style = VisualStyle::from_file(&file).map_err(|e| e.to_string())?;
+            let scene = match scene_name.as_str() {
+                "window" => studio_core::render::window_scene(&style),
+                "controls" => studio_core::render::controls_scene(&style),
+                other => return Err(format!("未知场景 {other}（window / controls）")),
+            };
+            let png = studio_core::render::encode_png(&scene.canvas.to_bitmap()).map_err(|e| e.to_string())?;
+            std::fs::write(&out, png).map_err(|e| e.to_string())?;
+            if let Some(path) = regions {
+                write_regions_json(&scene, &scene_name, &path)?;
+            }
+            println!(
+                "{}×{}，{} 个命中区域，{} 段文字 → {}",
+                scene.canvas.width,
+                scene.canvas.height,
+                scene.regions.len(),
+                scene.texts.len(),
+                out.display()
+            );
+            Ok(())
+        }
+        "props" => {
+            let mut file: Option<PathBuf> = None;
+            let mut out: Option<PathBuf> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--tsv" => {
+                        i += 1;
+                        out = Some(PathBuf::from(args.get(i).ok_or("--tsv 需要输出路径")?));
+                    }
+                    other if other.starts_with("--") => return Err(format!("未知参数 {other}")),
+                    other => file = Some(PathBuf::from(other)),
+                }
+                i += 1;
+            }
+            let file = file.ok_or("props 需要一个 .msstyles 路径")?;
+            let out = out.ok_or("props 需要 --tsv <out.tsv>")?;
+            let style = VisualStyle::from_file(&file).map_err(|e| e.to_string())?;
+            write_props_tsv(&style, &out)?;
+            Ok(())
+        }
+        "classes" => {            let file = args.get(1).ok_or("classes 需要一个 .msstyles 路径")?;
+            let style = VisualStyle::from_file(file).map_err(|e| e.to_string())?;
+            for class in &style.classes {
+                let props: usize = class
+                    .parts
+                    .values()
+                    .flat_map(|p| p.states.values())
+                    .map(|s| s.properties.len())
+                    .sum();
+                println!("{:4}  {:<40} parts={:<4} props={}", class.id, class.name, class.parts.len(), props);
+            }
+            Ok(())
+        }
+        "-h" | "--help" | "help" => {
+            print_usage();
+            Ok(())
+        }
+        other => Err(format!("未知命令 {other}（用 --help 查看用法）")),
+    }
+}
+
+fn print_usage() {
+    println!(
+        "studio — msstyles-studio 命令行\n\
+         \n\
+         用法:\n\
+         \x20 studio inspect <file.msstyles> [--json] [--class <类名>] [--props]\n\
+         \x20 studio classes <file.msstyles>\n\
+         \x20 studio props <file.msstyles> --tsv <out.tsv>   （与参考实现逐行对比用）\n\
+         \x20 studio preview <file.msstyles> [--scene window|controls] --out <png> [--regions <json>]\n\
+         \x20 studio image <file.msstyles> --id <n> --out <png>\n\
+         \n\
+         --json     输出完整机器可读模型（类/部件/状态/属性）\n\
+         --class    只看某个类\n\
+         --props    人类可读模式下展开属性"
+    );
+}
+
+fn print_human(style: &VisualStyle, file: &std::path::Path, class: Option<&str>, show_props: bool) {
+    let s = &style.stats;
+    let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+    println!("文件      {} ({} B)", file.display(), size);
+    println!("平台      {}  （CMAP 语言 {}）", style.platform, format_languages(&style.cmap_languages));
+    println!(
+        "类        {}（其中 {} 个有属性，{} 个上游表未覆盖）",
+        s.classes,
+        s.classes_with_properties,
+        style.classes.iter().filter(|c| !c.known).count()
+    );
+    println!("部件      {}", s.parts);
+    println!("状态      {}", s.states);
+    println!("属性      {}", s.properties);
+    println!(
+        "  颜色 {}  图片 {}（去重 {}）  枚举 {}  整数 {}  布尔 {}  字串 {}  字体 {}  边距 {}  矩形 {}  位置 {}  列表 {}  图集 {}  未知 {}",
+        s.colors,
+        s.images,
+        s.unique_images,
+        s.enums,
+        s.ints,
+        s.bools,
+        s.strings,
+        s.fonts,
+        s.margins,
+        s.rects,
+        s.positions,
+        s.lists,
+        s.streams,
+        s.raw
+    );
+    if s.properties_dropped_unknown_class > 0 {
+        println!("  丢弃（类 id 不在 CMAP） {}", s.properties_dropped_unknown_class);
+    }
+    println!("跳过      {} 字节 / {} 处", s.skipped_bytes, s.skip_count);
+    if !s.parse_errors.is_empty() {
+        println!("解析错误：");
+        for e in &s.parse_errors {
+            println!("  {e}");
+        }
+    }
+    let resources = style.resource_summary();
+    let summary: Vec<String> = resources
+        .iter()
+        .map(|(kind, count)| format!("{kind}×{count}"))
+        .collect();
+    println!("资源      {}", summary.join("  "));
+
+    if let Some(name) = class {
+        match style.class_by_name(name) {
+            None => println!("\n没有类 {name}"),
+            Some(cls) => {
+                println!("\n类 {} (#{})  known={}", cls.name, cls.id, cls.known);
+                let tables = Tables::load();
+                for part in cls.parts.values() {
+                    println!("  部件 {} (#{})", part.name, part.id);
+                    for state in part.states.values() {
+                        println!(
+                            "    状态 {} (#{})  {} 项",
+                            state.name,
+                            state.id,
+                            state.properties.len()
+                        );
+                        if show_props {
+                            for index in &state.properties {
+                                let prop = &style.properties[*index];
+                                println!("      {}", format_property(prop, tables));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn format_property(prop: &StyleProperty, tables: &Tables) -> String {
+    let name = tables
+        .property_name(prop.header.name_id)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("#{}", prop.header.name_id));
+    let value = match &prop.value {
+        PropValue::Enum(v) => match tables.enum_list_for(prop.header.name_id) {
+            Some(list) => list
+                .iter()
+                .find(|e| e.value == *v)
+                .map(|e| format!("{} ({})", e.name, v))
+                .unwrap_or_else(|| format!("未知枚举值 {v}")),
+            None => format!("{v}"),
+        },
+        other => other.display(),
+    };
+    format!("{name:<28} {:<8} {value}", prop.value.type_name())
+}
+
+/// One line per property, in the same format as `tools/ref-dump/Dump.cs`.
+/// Sorted so the two implementations can be diffed line by line.
+fn write_props_tsv(style: &VisualStyle, path: &std::path::Path) -> Result<(), String> {
+    let mut rows = Vec::with_capacity(style.properties.len());
+    for class in &style.classes {
+        for part in class.parts.values() {
+            for state in part.states.values() {
+                for index in &state.properties {
+                    let prop = &style.properties[*index];
+                    rows.push(format!(
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        class.name,
+                        part.id,
+                        state.id,
+                        prop.header.name_id,
+                        prop.header.type_id,
+                        prop.header.short_flag,
+                        prop.header.size_in_bytes,
+                        tsv_value(&prop.value)
+                    ));
+                }
+            }
+        }
+    }
+    rows.sort();
+    std::fs::write(path, rows.join("\n") + "\n").map_err(|e| e.to_string())
+}
+
+fn tsv_value(value: &PropValue) -> String {
+    match value {
+        PropValue::Enum(v)
+        | PropValue::Int(v)
+        | PropValue::Image(v)
+        | PropValue::FontId(v)
+        | PropValue::DiskStream(v) => v.to_string(),
+        PropValue::Bool(v) => if *v { "1" } else { "0" }.to_string(),
+        PropValue::Color(c) => format!("{},{},{}", c.r, c.g, c.b),
+        // The reference prints `Margins.Left, Right, Top, Bottom`; its RECTTYPE
+        // stores (left, top, right, bottom) in that same struct, so both types
+        // come out as left,right,top,bottom.
+        PropValue::Margins(m) => format!("{},{},{},{}", m.left, m.right, m.top, m.bottom),
+        PropValue::Rect(r) => format!("{},{},{},{}", r.left, r.right, r.top, r.bottom),
+        PropValue::Size(a, b) | PropValue::Position(a, b) => format!("{a},{b}"),
+        PropValue::IntList(v) => v.iter().map(i32::to_string).collect::<Vec<_>>().join(","),
+        PropValue::ColorList(v) => v.iter().map(|c| c.to_hex()).collect::<Vec<_>>().join(","),
+        PropValue::Str(s) => s.clone(),
+        PropValue::Raw(bytes) => format!("bytes:{}", bytes.len()),
+    }
+}
+
+fn format_languages(langs: &[u16]) -> String {
+    langs
+        .iter()
+        .map(|l| l.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+// --- machine-readable output -------------------------------------------------
+
+fn print_json(style: &VisualStyle, file: &std::path::Path) {
+    let tables = Tables::load();
+    let s = &style.stats;
+    let mut out = String::new();
+    out.push('{');
+    out.push_str(&format!("\"path\":{},", quote(&file.display().to_string())));
+    out.push_str(&format!("\"platform\":{},", quote(style.platform.as_str())));
+    out.push_str("\"stats\":{");
+    out.push_str(&format!("\"classes\":{},", s.classes));
+    out.push_str(&format!("\"classesWithProperties\":{},", s.classes_with_properties));
+    out.push_str(&format!("\"parts\":{},", s.parts));
+    out.push_str(&format!("\"states\":{},", s.states));
+    out.push_str(&format!("\"properties\":{},", s.properties));
+    out.push_str(&format!("\"colors\":{},", s.colors));
+    out.push_str(&format!("\"images\":{},", s.images));
+    out.push_str(&format!("\"uniqueImages\":{},", s.unique_images));
+    out.push_str(&format!("\"enums\":{},", s.enums));
+    out.push_str(&format!("\"ints\":{},", s.ints));
+    out.push_str(&format!("\"bools\":{},", s.bools));
+    out.push_str(&format!("\"strings\":{},", s.strings));
+    out.push_str(&format!("\"fonts\":{},", s.fonts));
+    out.push_str(&format!("\"margins\":{},", s.margins));
+    out.push_str(&format!("\"rects\":{},", s.rects));
+    out.push_str(&format!("\"positions\":{},", s.positions));
+    out.push_str(&format!("\"lists\":{},", s.lists));
+    out.push_str(&format!("\"streams\":{},", s.streams));
+    out.push_str(&format!("\"raw\":{},", s.raw));
+    out.push_str(&format!("\"droppedUnknownClass\":{},", s.properties_dropped_unknown_class));
+    out.push_str(&format!("\"skippedBytes\":{},", s.skipped_bytes));
+    out.push_str(&format!("\"skipCount\":{},", s.skip_count));
+    out.push_str(&format!("\"parseErrors\":{}", quote_list(&s.parse_errors)));
+    out.push_str("},");
+    out.push_str("\"classes\":[");
+    let mut first_class = true;
+    for class in &style.classes {
+        if !first_class {
+            out.push(',');
+        }
+        first_class = false;
+        out.push('{');
+        out.push_str(&format!("\"id\":{},\"name\":{},\"known\":{},", class.id, quote(&class.name), class.known));
+        out.push_str("\"parts\":[");
+        let mut first_part = true;
+        for part in class.parts.values() {
+            if !first_part {
+                out.push(',');
+            }
+            first_part = false;
+            out.push('{');
+            out.push_str(&format!("\"id\":{},\"name\":{},\"states\":[", part.id, quote(&part.name)));
+            let mut first_state = true;
+            for state in part.states.values() {
+                if !first_state {
+                    out.push(',');
+                }
+                first_state = false;
+                out.push('{');
+                out.push_str(&format!("\"id\":{},\"name\":{},\"properties\":[", state.id, quote(&state.name)));
+                let mut first_prop = true;
+                for index in &state.properties {
+                    if !first_prop {
+                        out.push(',');
+                    }
+                    first_prop = false;
+                    let prop = &style.properties[*index];
+                    out.push('{');
+                    out.push_str(&format!("\"nameId\":{},", prop.header.name_id));
+                    out.push_str(&format!(
+                        "\"name\":{},",
+                        quote(tables.property_name(prop.header.name_id).unwrap_or(""))
+                    ));
+                    out.push_str(&format!("\"type\":{},", quote(prop.value.type_name())));
+                    out.push_str(&format!("\"value\":{},", quote(&json_value(prop, tables))));
+                    out.push_str(&format!("\"raw\":{}", quote(&raw_value(prop))));
+                    out.push('}');
+                }
+                out.push_str("]}");
+            }
+            out.push_str("]}");
+        }
+        out.push_str("]}");
+    }
+    out.push_str("]}");
+    println!("{out}");
+}
+
+fn json_value(prop: &StyleProperty, tables: &Tables) -> String {
+    match &prop.value {
+        PropValue::Enum(v) => match tables.enum_list_for(prop.header.name_id) {
+            Some(list) => match list.iter().find(|e| e.value == *v) {
+                Some(e) => e.name.clone(),
+                None => v.to_string(),
+            },
+            None => v.to_string(),
+        },
+        other => other.display(),
+    }
+}
+
+fn raw_value(prop: &StyleProperty) -> String {
+    match &prop.value {
+        PropValue::Int(v) | PropValue::Enum(v) | PropValue::Image(v) | PropValue::FontId(v)
+        | PropValue::DiskStream(v) => v.to_string(),
+        PropValue::Bool(v) => v.to_string(),
+        PropValue::Color(c) => c.to_hex(),
+        PropValue::Margins(m) => format!("{},{},{},{}", m.left, m.right, m.top, m.bottom),
+        PropValue::Size(a, b) | PropValue::Position(a, b) => format!("{a},{b}"),
+        PropValue::Rect(r) => format!("{},{},{},{}", r.left, r.top, r.right, r.bottom),
+        PropValue::IntList(v) => v.iter().map(i32::to_string).collect::<Vec<_>>().join(","),
+        PropValue::ColorList(v) => v.iter().map(|c| c.to_hex()).collect::<Vec<_>>().join(","),
+        PropValue::Str(s) => s.clone(),
+        PropValue::Raw(b) => format!("{} bytes", b.len()),
+    }
+}
+
+fn write_regions_json(scene: &studio_core::render::Scene, kind: &str, path: &std::path::Path) -> Result<(), String> {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    write!(out, "{{\"scene\":{},\"width\":{},\"height\":{},", quote(kind), scene.canvas.width, scene.canvas.height).unwrap();
+    out.push_str("\"regions\":[");
+    for (i, region) in scene.regions.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write!(
+            out,
+            "{{\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"class\":{},\"part\":{},\"partName\":{},\"state\":{},\"stateName\":{},\"props\":[{}]}}",
+            region.rect.left,
+            region.rect.top,
+            region.rect.width(),
+            region.rect.height(),
+            quote(&region.class),
+            region.part,
+            quote(&region.part_name),
+            region.state,
+            quote(&region.state_name),
+            region.props.iter().map(i32::to_string).collect::<Vec<_>>().join(",")
+        )
+        .unwrap();
+    }
+    out.push_str("],\"texts\":[");
+    for (i, text) in scene.texts.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let align = match text.align {
+            studio_core::render::Align::Left => "left",
+            studio_core::render::Align::Center => "center",
+            studio_core::render::Align::Right => "right",
+        };
+        write!(
+            out,
+            "{{\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"text\":{},\"color\":{},\"size\":{},\"bold\":{},\"align\":{},\"class\":{},\"part\":{},\"state\":{}}}",
+            text.rect.left,
+            text.rect.top,
+            text.rect.width(),
+            text.rect.height(),
+            quote(&text.text),
+            quote(&text.color.to_hex()),
+            text.size,
+            text.bold,
+            quote(align),
+            text.class.as_ref().map(|c| quote(c)).unwrap_or_else(|| "null".into()),
+            text.part.map(|p| p.to_string()).unwrap_or_else(|| "null".into()),
+            text.state.map(|s| s.to_string()).unwrap_or_else(|| "null".into()),
+        )
+        .unwrap();
+    }
+    out.push_str("]}");
+    std::fs::write(path, out).map_err(|e| e.to_string())
+}
+
+fn quote_list(items: &[String]) -> String {    let inner: Vec<String> = items.iter().map(|s| quote(s)).collect();
+    format!("[{}]", inner.join(","))
+}
+
+fn quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
