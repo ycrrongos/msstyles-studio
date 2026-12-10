@@ -66,10 +66,11 @@ pub enum Action {
     ScrollLine { delta: i32 },
     /// Scrollbar track (page area).
     ScrollPage { delta: i32 },
-    /// Scrollbar thumb: start dragging.
-    ScrollThumb,
+    /// Scrollbar thumb: start dragging. `travel` is the pixel distance the
+    /// thumb can move, so dragging maps 1:1 to the scroll range.
+    ScrollThumb { horizontal: bool, travel: i32 },
     /// Trackbar: set the value from the pointer position and drag.
-    TrackSet,
+    TrackSet { left: i32, travel: i32 },
     /// Edit control: take focus.
     Focus,
     /// Menu bar item: open the drop-down.
@@ -89,8 +90,8 @@ pub struct Widget {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
-    ScrollThumb { start_y: i32, start_value: f32 },
-    TrackThumb { start_x: i32, start_value: f32 },
+    ScrollThumb { horizontal: bool, start_pointer: i32, start_value: f32, travel: i32 },
+    TrackThumb { start_x: i32, start_value: f32, travel: i32 },
 }
 
 #[derive(Debug)]
@@ -335,13 +336,16 @@ impl UiState {
 
         if let Some((drag_id, drag)) = self.drag.clone() {
             match drag {
-                Drag::ScrollThumb { start_y, start_value } => {
-                    let value = (start_value + (y - start_y) as f32 / 220.0).clamp(0.0, 1.0);
+                Drag::ScrollThumb { horizontal, start_pointer, start_value, travel } => {
+                    let pointer = if horizontal { x } else { y };
+                    let value = (start_value + (pointer - start_pointer) as f32 / travel.max(1) as f32)
+                        .clamp(0.0, 1.0);
                     self.scroll.insert(drag_id, value);
                     changed = true;
                 }
-                Drag::TrackThumb { start_x, start_value } => {
-                    let value = (start_value + (x - start_x) as f32 / 200.0).clamp(0.0, 1.0);
+                Drag::TrackThumb { start_x, start_value, travel } => {
+                    let value = (start_value + (x - start_x) as f32 / travel.max(1) as f32)
+                        .clamp(0.0, 1.0);
                     self.track.insert(drag_id, value);
                     changed = true;
                 }
@@ -408,33 +412,46 @@ impl UiState {
         self.pressed = Some(widget.id.clone());
         self.selected = Some(widget.id.clone());
         match widget.action {
-            Action::ScrollThumb => {
+            Action::ScrollThumb { horizontal, travel } => {
+                let target = Self::scroll_target(&widget.id);
                 self.drag = Some((
-                    widget.id.clone(),
+                    target.clone(),
                     Drag::ScrollThumb {
-                        start_y: y,
-                        start_value: self.scroll_value(&widget.id),
+                        horizontal,
+                        start_pointer: if horizontal { x } else { y },
+                        start_value: self.scroll_value(&target),
+                        travel,
                     },
                 ));
             }
-            Action::TrackSet => {
+            Action::TrackSet { left, travel } => {
+                self.set_track_from_left(&widget.id, left, travel, x);
                 self.drag = Some((
                     widget.id.clone(),
                     Drag::TrackThumb {
                         start_x: x,
                         start_value: self.track_value(&widget.id),
+                        travel,
                     },
                 ));
-                self.set_track_from_pointer(&widget.id, region.rect, x);
             }
             _ => {}
         }
         true
     }
 
-    fn set_track_from_pointer(&mut self, id: &str, rect: Rect, x: i32) {
-        let width = (rect.width() - 16).max(1) as f32;
-        let value = ((x - rect.left - 8) as f32 / width).clamp(0.0, 1.0);
+    /// The renderer keys scroll positions by the scrollbar base id, while widget ids
+/// carry a `_line_*` / `_page_*` / `_thumb` suffix.
+fn scroll_target(id: &str) -> String {
+    for suffix in ["_line_up", "_line_down", "_page_up", "_page_down", "_thumb"] {
+        if let Some(base) = id.strip_suffix(suffix) {
+            return base.to_string();
+        }
+    }
+    id.to_string()
+}
+fn set_track_from_left(&mut self, id: &str, left: i32, travel: i32, x: i32) {
+        let value = ((x - left) as f32 / travel.max(1) as f32).clamp(0.0, 1.0);
         self.track.insert(id.to_string(), value);
     }
 
@@ -481,16 +498,18 @@ impl UiState {
                 self.tree_selected = Some(widget_id);
             }
             Action::ScrollLine { delta } => {
-                let value = (self.scroll_value(&widget_id) + *delta as f32 * 0.04).clamp(0.0, 1.0);
-                self.scroll.insert(widget_id, value);
+                let target = Self::scroll_target(&widget_id);
+                let value = (self.scroll_value(&target) + *delta as f32 * 0.04).clamp(0.0, 1.0);
+                self.scroll.insert(target, value);
             }
             Action::ScrollPage { delta } => {
-                let value = (self.scroll_value(&widget_id) + *delta as f32 * 0.2).clamp(0.0, 1.0);
-                self.scroll.insert(widget_id, value);
+                let target = Self::scroll_target(&widget_id);
+                let value = (self.scroll_value(&target) + *delta as f32 * 0.2).clamp(0.0, 1.0);
+                self.scroll.insert(target, value);
             }
-            Action::ScrollThumb => {}
-            Action::TrackSet => {
-                self.set_track_from_pointer(&widget_id, region.rect, x);
+            Action::ScrollThumb { .. } => {}
+            Action::TrackSet { left, travel } => {
+                self.set_track_from_left(&widget_id, *left, *travel, x);
             }
             Action::Focus => {
                 self.edit_focus = Some(widget_id);

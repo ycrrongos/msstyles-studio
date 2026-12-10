@@ -194,6 +194,23 @@ impl Scene {
         rect: Rect,
         widget: Option<Widget>,
     ) -> bool {
+        self.draw_widget_override(style, class_name, part_id, state_id, rect, widget, None)
+    }
+
+    /// Like [`Scene::draw_widget`], with an explicit `SIZINGTYPE` override. The
+    /// scrollbar track/thumb parts omit `SIZINGTYPE` in Aero, but Windows still
+    /// stretches them; glyph-like parts keep their natural size.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_widget_override(
+        &mut self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+        widget: Option<Widget>,
+        sizing_override: Option<i32>,
+    ) -> bool {
         let Some(class) = style.class_by_name(class_name) else {
             return false;
         };
@@ -209,7 +226,7 @@ impl Scene {
         match bg_type {
             0 => {
                 // Image fill.
-                if self.draw_image_fill(style, &resolved, state_id, rect, alpha, &mut used) {
+                if self.draw_image_fill(style, &resolved, state_id, rect, alpha, &mut used, sizing_override) {
                     // drawn
                 } else if let Some(color) = color_of(resolved.get(&ids::FILLCOLOR)) {
                     self.canvas.fill_rect_alpha(rect, color, alpha);
@@ -262,6 +279,262 @@ impl Scene {
         true
     }
 
+    /// Draws a part with colour-key transparency. Themes mark scrollbar arrow
+    /// images as `TRANSPARENT` but leave `TRANSPARENTCOLOR` empty; Windows then
+    /// keys the slice's corner colour, which removes the white boxes around the
+    /// glyphs that would otherwise cover the track.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_part_keyed(
+        &mut self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+        widget: Option<Widget>,
+    ) -> bool {
+        if rect.is_empty() {
+            return false;
+        }
+        let Some(class) = style.class_by_name(class_name) else {
+            return false;
+        };
+        if !class.parts.contains_key(&part_id) {
+            return false;
+        }
+        let resolved = style.effective_prop_map(class_name, part_id, state_id);
+        let Some(image_id) = resolved
+            .get(&ids::IMAGEFILE)
+            .and_then(|p| image_id_of(p))
+            .or_else(|| resolved.get(&ids::IMAGEFILE1).and_then(|p| image_id_of(p)))
+        else {
+            return false;
+        };
+        if !self.image_cache.lock().unwrap().contains_key(&image_id) {
+            let Some(data) = style.image(image_id) else {
+                return false;
+            };
+            let Ok(bitmap) = decode_png(data) else {
+                return false;
+            };
+            self.image_cache.lock().unwrap().insert(image_id, bitmap);
+        }
+        let key_color = match resolved.get(&2202).map(|p| &p.value) {
+            Some(PropValue::Color(color)) => Some(*color),
+            _ => None,
+        };
+        let alpha = int_of(resolved.get(&ids::ALPHALEVEL)).unwrap_or(255).clamp(0, 255) as u8;
+        let count = int_of(resolved.get(&ids::IMAGECOUNT)).unwrap_or(1).max(1);
+        let vertical = enum_of(resolved.get(&ids::IMAGELAYOUT)).unwrap_or(0) == 0;
+        {
+            let cache = self.image_cache.lock().unwrap();
+            let Some(bitmap) = cache.get(&image_id) else {
+                return false;
+            };
+            let slice = if count > 1 {
+                let index = if state_id > 0 { (state_id - 1).min(count - 1) } else { 0 };
+                if vertical {
+                    let height = (bitmap.height as i32 / count).max(1);
+                    Rect::new(0, height * index, bitmap.width as i32, height * (index + 1))
+                } else {
+                    let width = (bitmap.width as i32 / count).max(1);
+                    Rect::new(width * index, 0, width * (index + 1), bitmap.height as i32)
+                }
+            } else {
+                Rect::new(0, 0, bitmap.width as i32, bitmap.height as i32)
+            };
+            let key = key_color.unwrap_or_else(|| {
+                bitmap.pixels[(slice.top.max(0) as u32 * bitmap.width + slice.left.max(0) as u32) as usize]
+            });
+            let mut keyed = bitmap.clone();
+            for pixel in &mut keyed.pixels {
+                if pixel.a > 0
+                    && pixel.r == key.r
+                    && pixel.g == key.g
+                    && pixel.b == key.b
+                {
+                    pixel.a = 0;
+                }
+            }
+            let source = Rect::new(slice.left, slice.top, slice.right, slice.bottom);
+            self.canvas.draw_bitmap_from(&keyed, source, rect, alpha, false);
+        }
+        self.push_region(style, class_name, part_id, state_id, rect, widget);
+        true
+    }
+    /// Draws a part by repeating its state slice along one axis (scrollbar
+    /// tracks). Some themes use a 1 px gradient (Aero), others a chevron
+    /// pattern (MaoyuNing); repeating keeps both looking like Windows instead of
+    /// stretching one slice across the whole track.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_image_tiled(
+        &mut self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+        widget: Option<Widget>,
+        horizontal: bool,
+    ) -> bool {
+        if rect.is_empty() {
+            return false;
+        }
+        let Some(class) = style.class_by_name(class_name) else {
+            return false;
+        };
+        if !class.parts.contains_key(&part_id) {
+            return false;
+        }
+        let resolved = style.effective_prop_map(class_name, part_id, state_id);
+        if enum_of(resolved.get(&ids::BGTYPE)).unwrap_or(2) != 0 {
+            return false;
+        }
+        let Some(image_id) = resolved
+            .get(&ids::IMAGEFILE)
+            .and_then(|p| image_id_of(p))
+            .or_else(|| resolved.get(&ids::IMAGEFILE1).and_then(|p| image_id_of(p)))
+        else {
+            return false;
+        };
+        if !self.image_cache.lock().unwrap().contains_key(&image_id) {
+            let Some(data) = style.image(image_id) else {
+                return false;
+            };
+            let Ok(bitmap) = decode_png(data) else {
+                return false;
+            };
+            self.image_cache.lock().unwrap().insert(image_id, bitmap);
+        }
+        let alpha = int_of(resolved.get(&ids::ALPHALEVEL)).unwrap_or(255).clamp(0, 255) as u8;
+        let count = int_of(resolved.get(&ids::IMAGECOUNT)).unwrap_or(1).max(1);
+        let vertical_layout = enum_of(resolved.get(&ids::IMAGELAYOUT)).unwrap_or(0) == 0;
+        let margins = margins_of(resolved.get(&ids::SIZINGMARGINS)).unwrap_or_default();
+
+        {
+            let cache = self.image_cache.lock().unwrap();
+            let Some(bitmap) = cache.get(&image_id) else {
+                return false;
+            };
+            let slice = if count > 1 {
+                let index = if state_id > 0 { (state_id - 1).min(count - 1) } else { 0 };
+                if vertical_layout {
+                    let height = (bitmap.height as i32 / count).max(1);
+                    Rect::new(0, height * index, bitmap.width as i32, height * (index + 1))
+                } else {
+                    let width = (bitmap.width as i32 / count).max(1);
+                    Rect::new(width * index, 0, width * (index + 1), bitmap.height as i32)
+                }
+            } else {
+                Rect::new(0, 0, bitmap.width as i32, bitmap.height as i32)
+            };
+            // Thin 1 px gradients (Aero) are per-state slices; chunkier images
+            // (MaoyuNing) are repeating decorative brushes, so tile the whole
+            // bitmap instead of a 1/5 slice that would cut the pattern.
+            let area = if slice.width() > 2 && slice.height() > 2 {
+                Rect::new(0, 0, bitmap.width as i32, bitmap.height as i32)
+            } else {
+                slice
+            };
+            if horizontal {
+                let tile_w = area.width().max(1);
+                if tile_w <= 1 {
+                    self.canvas
+                        .draw_bitmap_nine(bitmap, slice, rect, margins, alpha, false);
+                } else {
+                    let mut x = rect.left;
+                    while x < rect.right {
+                        let width = (rect.right - x).min(tile_w);
+                        let source_width = (area.width() * width / tile_w).max(1);
+                        let src = Rect::new(area.left, area.top, area.left + source_width, area.bottom);
+                        let dst = Rect::new(x, rect.top, x + width, rect.bottom);
+                        self.canvas.draw_bitmap_from(bitmap, src, dst, alpha, false);
+                        x += width;
+                    }
+                }
+            } else {
+                let tile_h = area.height().max(1);
+                if tile_h <= 1 {
+                    self.canvas
+                        .draw_bitmap_nine(bitmap, slice, rect, margins, alpha, false);
+                } else {
+                    let mut y = rect.top;
+                    while y < rect.bottom {
+                        let height = (rect.bottom - y).min(tile_h);
+                        let source_height = (area.height() * height / tile_h).max(1);
+                        let src = Rect::new(area.left, area.top, area.right, area.top + source_height);
+                        let dst = Rect::new(rect.left, y, rect.right, y + height);
+                        self.canvas.draw_bitmap_from(bitmap, src, dst, alpha, false);
+                        y += height;
+                    }
+                }
+            }
+        }
+        self.push_region(style, class_name, part_id, state_id, rect, widget);
+        true
+    }
+    /// Luminance statistics of the image slice used by a part/state. Used to
+    /// tell whether a themed arrow image actually contains a glyph (MaoyuNing)
+    /// or is a flat background that relies on a built-in Windows glyph (Aero).
+    pub fn image_slice_stats(
+        &self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+    ) -> Option<(u8, u8, u8)> {
+        let resolved = style.effective_prop_map(class_name, part_id, state_id);
+        let image_id = resolved
+            .get(&ids::IMAGEFILE)
+            .and_then(|p| image_id_of(p))
+            .or_else(|| resolved.get(&ids::IMAGEFILE1).and_then(|p| image_id_of(p)))?;
+        if !self.image_cache.lock().unwrap().contains_key(&image_id) {
+            let data = style.image(image_id)?;
+            let bitmap = decode_png(data).ok()?;
+            self.image_cache.lock().unwrap().insert(image_id, bitmap);
+        }
+        let cache = self.image_cache.lock().unwrap();
+        let bitmap = cache.get(&image_id)?;
+        let count = int_of(resolved.get(&ids::IMAGECOUNT)).unwrap_or(1).max(1);
+        let vertical = enum_of(resolved.get(&ids::IMAGELAYOUT)).unwrap_or(0) == 0;
+        let (x0, y0, width, height) = if count > 1 {
+            let index = if state_id > 0 { (state_id - 1).min(count - 1) } else { 0 };
+            if vertical {
+                let slice = bitmap.height as i32 / count;
+                (0, slice * index, bitmap.width as i32, slice)
+            } else {
+                let slice = bitmap.width as i32 / count;
+                (slice * index, 0, slice, bitmap.height as i32)
+            }
+        } else {
+            (0, 0, bitmap.width as i32, bitmap.height as i32)
+        };
+        let mut min = 255u8;
+        let mut max = 0u8;
+        let mut sum = 0u64;
+        let mut count = 0u64;
+        for y in y0..y0 + height {
+            for x in x0..x0 + width {
+                if x < 0 || y < 0 || x >= bitmap.width as i32 || y >= bitmap.height as i32 {
+                    continue;
+                }
+                let pixel = bitmap.pixels[(y as u32 * bitmap.width + x as u32) as usize];
+                if pixel.a < 8 {
+                    continue;
+                }
+                let luminance =
+                    ((pixel.r as u32 * 30 + pixel.g as u32 * 59 + pixel.b as u32 * 11) / 100) as u8;
+                min = min.min(luminance);
+                max = max.max(luminance);
+                sum += luminance as u64;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return None;
+        }
+        Some((min, max, (sum / count) as u8))
+    }
     fn draw_image_fill(
         &mut self,
         style: &VisualStyle,
@@ -270,6 +543,7 @@ impl Scene {
         rect: Rect,
         alpha: u8,
         used: &mut Vec<i32>,
+        sizing_override: Option<i32>,
     ) -> bool {
         // Vista+/Win10 DWM parts live in a shared atlas: the part carries
         // ATLASRECT (where it sits) and IMAGEATLAS (which STREAM). Everything
@@ -340,8 +614,11 @@ impl Scene {
         }
         let src = area;
 
-        let sizing_type = enum_of(resolved.get(&ids::SIZINGTYPE)).unwrap_or(0);
         let margins = margins_of(resolved.get(&ids::SIZINGMARGINS)).unwrap_or_default();
+        // Missing SIZINGTYPE + nine-slice margins means "stretch" in Windows.
+        let sizing_type = sizing_override
+            .or_else(|| enum_of(resolved.get(&ids::SIZINGTYPE)))
+            .unwrap_or_else(|| if margins.is_zero() { 0 } else { 1 });
 
         match sizing_type {
             0 => {

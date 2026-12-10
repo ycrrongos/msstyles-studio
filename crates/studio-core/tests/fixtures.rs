@@ -265,3 +265,73 @@ fn property_edit_json_roundtrips() {
     assert_eq!(edits[0].name_id, 3803);
     assert_eq!(edits[1].name_id, 3601);
 }
+
+#[test]
+fn scrollbar_and_trackbar_interactions() {
+    use studio_core::render::{controls_scene, Scene, UiState};
+
+    fn region(scene: &Scene, id: &str) -> studio_core::render::Region {
+        scene
+            .regions
+            .iter()
+            .rev()
+            .find(|r| r.widget.as_ref().map(|w| w.id.as_str()) == Some(id))
+            .unwrap_or_else(|| panic!("missing region {id}"))
+            .clone()
+    }
+    fn center(region: &studio_core::render::Region) -> (i32, i32) {
+        (
+            region.rect.left + region.rect.width() / 2,
+            region.rect.top + region.rect.height() / 2,
+        )
+    }
+
+    let style = VisualStyle::from_file(fixture("aero-26100.msstyles")).expect("parse aero");
+    let mut ui = UiState::demo_defaults();
+
+    // Arrow button scrolls by one line.
+    let scene = controls_scene(&style, &ui);
+    let before = ui.scroll_value("scrollbar_v");
+    let line = region(&scene, "scrollbar_v_line_down");
+    let (x, y) = center(&line);
+    assert!(ui.on_down(Some(&line), x, y));
+    assert!(ui.on_up(Some(&line), x, y));
+    assert!(ui.scroll_value("scrollbar_v") > before, "arrow click did not scroll");
+
+    // Track page button scrolls by a page.
+    let scene = controls_scene(&style, &ui);
+    let before = ui.scroll_value("scrollbar_v");
+    let page = region(&scene, "scrollbar_v_page_down");
+    let (x, y) = center(&page);
+    ui.on_down(Some(&page), x, y);
+    ui.on_up(Some(&page), x, y);
+    assert!(ui.scroll_value("scrollbar_v") > before, "page click did not scroll");
+
+    // Dragging the thumb follows the pointer over the real travel distance.
+    let scene = controls_scene(&style, &ui);
+    let thumb = region(&scene, "scrollbar_v_thumb");
+    let (x, y) = (thumb.rect.left + 5, thumb.rect.top + 5);
+    let start = ui.scroll_value("scrollbar_v");
+    ui.on_down(Some(&thumb), x, y);
+    ui.on_move(Some(&thumb), x, y + 40);
+    assert!(
+        ui.scroll_value("scrollbar_v") > start,
+        "thumb drag did not move the scrollbar"
+    );
+    ui.on_move(Some(&thumb), x, 10_000);
+    assert!((ui.scroll_value("scrollbar_v") - 1.0).abs() < 1e-6);
+    ui.on_up(Some(&thumb), x, 10_000);
+
+    // Trackbar: clicking jumps and dragging maps 1 px to 1 px of travel.
+    let scene = controls_scene(&style, &ui);
+    let track = region(&scene, "trackbar");
+    let (x, y) = (track.rect.left + 5, track.rect.top + 5);
+    ui.on_down(Some(&track), x, y);
+    let after_down = ui.track_value("trackbar");
+    ui.on_move(Some(&track), x + 30, y);
+    let after_drag = ui.track_value("trackbar");
+    assert!(
+        (after_drag - after_down - 30.0 / 154.0).abs() < 0.02,
+        "trackbar drag {after_down} -> {after_drag} does not follow the track"
+    );
+}

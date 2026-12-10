@@ -100,6 +100,74 @@ impl<'a> Ctx<'a> {
             .draw_widget(self.style, class, part_id, state_id, rect, widget)
     }
 
+    /// Scrollbar track: repeat the state slice along the scroll axis.
+    /// Like [`Ctx::draw_state`], but keys out the image's corner colour
+    /// (`TRANSPARENT` parts such as scrollbar arrows).
+    fn draw_state_keyed(
+        &mut self,
+        class: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+        widget: Option<Widget>,
+    ) -> bool {
+        let state_id = match &widget {
+            Some(widget) => self.ui.state_for(&widget.id, state_id),
+            None => state_id,
+        };
+        self.scene
+            .draw_part_keyed(self.style, class, part_id, state_id, rect, widget)
+    }
+    fn draw_track(
+        &mut self,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+        widget: Option<Widget>,
+        horizontal: bool,
+    ) -> bool {
+        let state_id = match &widget {
+            Some(widget) => self.ui.state_for(&widget.id, state_id),
+            None => state_id,
+        };
+        if self.scene.draw_image_tiled(
+            self.style,
+            "ScrollBar",
+            part_id,
+            state_id,
+            rect,
+            widget.clone(),
+            horizontal,
+        ) {
+            return true;
+        }
+        self.draw_state_sizing("ScrollBar", part_id, state_id, rect, widget, 1)
+    }
+    /// Like [`Ctx::draw_state`] but forces `SIZINGTYPE` (1 = stretch). Used by
+    /// the scrollbar, whose track/thumb parts omit the property in Aero.
+    fn draw_state_sizing(
+        &mut self,
+        class: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+        widget: Option<Widget>,
+        sizing: i32,
+    ) -> bool {
+        let state_id = match &widget {
+            Some(widget) => self.ui.state_for(&widget.id, state_id),
+            None => state_id,
+        };
+        self.scene.draw_widget_override(
+            self.style,
+            class,
+            part_id,
+            state_id,
+            rect,
+            widget,
+            Some(sizing),
+        )
+    }
     /// Registers a hit region without painting (flat colour strips).
     fn hit(
         &mut self,
@@ -396,8 +464,17 @@ pub fn controls_scene(style: &VisualStyle, ui: &UiState) -> Scene {
         .and_then(|id| c.labels.get(id).cloned())
         .unwrap_or_else(|| "就绪 — 悬停高亮，点击按 Windows 逻辑操作，按 E 检查元素".to_string());
     c.draw("Status", "PANE", "Common", status, None);
+    // Size grip in the bottom-right corner (Status part 3).
+    if c.style
+        .class_by_name("Status")
+        .map(|class| class.parts.contains_key(&3))
+        .unwrap_or(false)
+    {
+        let grip = Rect::new(status.right - 16, status.bottom - 16, status.right, status.bottom);
+        c.draw_state_keyed("Status", 3, 1, grip, None);
+    }
     c.text(
-        Rect::new(status.left + 10, status.top + 5, status.right - 10, status.bottom - 3),
+        Rect::new(status.left + 10, status.top + 5, status.right - 22, status.bottom - 3),
         hover_text,
         TEXT,
         12,
@@ -818,7 +895,8 @@ fn trackbar(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
     let x = rect.left + 8 + ((rect.width() - 16) as f32 * value) as i32;
     let thumb = Rect::new(x - 5, rect.top + 2, x + 6, rect.bottom - 2);
     let state = if ui.is_pressed(id) { 3 } else if ui.is_hover(id) { 2 } else { 1 };
-    let widget = c.widget(id, Action::TrackSet, "TrackBar.THUMB");
+    let travel = (rect.width() - 16).max(1);
+    let widget = c.widget(id, Action::TrackSet { left: rect.left + 8, travel }, "TrackBar.THUMB");
     c.draw_state("TrackBar", 3, state, thumb, widget);
     c.text(
         Rect::new(rect.left, rect.bottom + 2, rect.right, rect.bottom + 18),
@@ -831,64 +909,167 @@ fn trackbar(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
 }
 
 fn scrollbar(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect, horizontal: bool) {
-    let arrow = if horizontal { rect.height() } else { rect.width() };
-    let value = ui.scroll_value(id);
-    let (thumb_id, line_back, line_fwd, track_parts) = if horizontal {
-        (format!("{id}_thumb"), -1, 1, ("ScrollBar", "HORZ"))
-    } else {
-        (format!("{id}_thumb"), -1, 1, ("ScrollBar", "VERT"))
-    };
-    let _ = track_parts;
+    let arrow = if horizontal { rect.height().max(1) } else { rect.width().max(1) };
+    let thumb_id = format!("{id}_thumb");
 
     if horizontal {
         let left = Rect::new(rect.left, rect.top, rect.left + arrow, rect.bottom);
         let right = Rect::new(rect.right - arrow, rect.top, rect.right, rect.bottom);
         let track = Rect::new(left.right, rect.top, right.left, rect.bottom);
-        c.draw_state("ScrollBar", 5, 1, track, None);
-        c.draw_state("ScrollBar", 4, 1, track, None);
-        let thumb_w = 40;
-        let travel = (track.width() - thumb_w).max(1) as f32;
-        let thumb_x = track.left + (travel * value) as i32;
-        let thumb = Rect::new(thumb_x, rect.top, thumb_x + thumb_w, rect.bottom);
+        let track_len = track.width().max(1);
+        let thumb_len = ((track_len as f32 * 0.30) as i32).clamp(arrow.min(track_len), track_len);
+        let travel = (track_len - thumb_len).max(0);
+        let value = ui.scroll_value(id);
+        let thumb_x = track.left + (travel as f32 * value).round() as i32;
+        let thumb = Rect::new(thumb_x, rect.top, thumb_x + thumb_len, rect.bottom);
+
+        // Track halves: UPPERTRACKHORZ = left of the thumb, LOWERTRACKHORZ = right.
+        let page_back = format!("{id}_page_up");
+        let page_fwd = format!("{id}_page_down");
+        let back = Rect::new(track.left, track.top, thumb.left, track.bottom);
+        let fwd = Rect::new(thumb.right, track.top, track.right, track.bottom);
+        let back_widget = c.widget(&page_back, Action::ScrollPage { delta: -1 }, "ScrollBar.UPPERTRACKHORZ · 上一页");
+        let fwd_widget = c.widget(&page_fwd, Action::ScrollPage { delta: 1 }, "ScrollBar.LOWERTRACKHORZ · 下一页");
+        c.draw_track(5, track_state(ui, &page_back), back, back_widget, true);
+        c.draw_track(4, track_state(ui, &page_fwd), fwd, fwd_widget, true);
+
         let t_state = if ui.is_pressed(&thumb_id) { 3 } else if ui.is_hover(&thumb_id) { 2 } else { 1 };
-        let t_widget = c.widget(&thumb_id, Action::ScrollThumb, "ScrollBar.THUMBBTNHORZ");
-        c.draw_state("ScrollBar", 2, t_state, thumb, t_widget);
-        let left_track = Rect::new(track.left, track.top, thumb.left, track.bottom);
-        let right_track = Rect::new(thumb.right, track.top, track.right, track.bottom);
-        let l_widget = c.widget(&format!("{id}_page_up"), Action::ScrollPage { delta: line_back }, "ScrollBar · 上一页");
-        let r_widget = c.widget(&format!("{id}_page_down"), Action::ScrollPage { delta: line_fwd }, "ScrollBar · 下一页");
-        c.draw_state("ScrollBar", 5, 1, left_track, l_widget);
-        c.draw_state("ScrollBar", 4, 1, right_track, r_widget);
-        let a_widget = c.widget(&format!("{id}_line_up"), Action::ScrollLine { delta: line_back }, "ScrollBar.ARROWBTN · LEFT");
-        c.draw_state("ScrollBar", 1, if ui.is_hover(&format!("{id}_line_up")) { 10 } else { 9 }, left, a_widget);
-        let b_widget = c.widget(&format!("{id}_line_down"), Action::ScrollLine { delta: line_fwd }, "ScrollBar.ARROWBTN · RIGHT");
-        c.draw_state("ScrollBar", 1, if ui.is_hover(&format!("{id}_line_down")) { 14 } else { 13 }, right, b_widget);
+        let t_widget = c.widget(&thumb_id, Action::ScrollThumb { horizontal: true, travel }, "ScrollBar.THUMBBTNHORZ");
+        c.draw_state_sizing("ScrollBar", 2, t_state, thumb, t_widget, 1);
+
+        let a_widget = c.widget(&format!("{id}_line_up"), Action::ScrollLine { delta: -1 }, "ScrollBar.ARROWBTN · LEFT");
+        draw_arrow(c, 9, left, a_widget, 2);
+        let b_widget = c.widget(&format!("{id}_line_down"), Action::ScrollLine { delta: 1 }, "ScrollBar.ARROWBTN · RIGHT");
+        draw_arrow(c, 13, right, b_widget, 3);
     } else {
         let top = Rect::new(rect.left, rect.top, rect.right, rect.top + arrow);
         let bottom = Rect::new(rect.left, rect.bottom - arrow, rect.right, rect.bottom);
         let track = Rect::new(rect.left, top.bottom, rect.right, bottom.top);
-        c.draw_state("ScrollBar", 6, 1, track, None);
-        c.draw_state("ScrollBar", 7, 1, track, None);
-        let thumb_h = 40;
-        let travel = (track.height() - thumb_h).max(1) as f32;
-        let thumb_y = track.top + (travel * value) as i32;
-        let thumb = Rect::new(rect.left, thumb_y, rect.right, thumb_y + thumb_h);
+        let track_len = track.height().max(1);
+        let thumb_len = ((track_len as f32 * 0.30) as i32).clamp(arrow.min(track_len), track_len);
+        let travel = (track_len - thumb_len).max(0);
+        let value = ui.scroll_value(id);
+        let thumb_y = track.top + (travel as f32 * value).round() as i32;
+        let thumb = Rect::new(rect.left, thumb_y, rect.right, thumb_y + thumb_len);
+
+        // Track halves: UPPERTRACKVERT = above the thumb, LOWERTRACKVERT = below.
+        let page_back = format!("{id}_page_up");
+        let page_fwd = format!("{id}_page_down");
+        let back = Rect::new(track.left, track.top, track.right, thumb.top);
+        let fwd = Rect::new(track.left, thumb.bottom, track.right, track.bottom);
+        let back_widget = c.widget(&page_back, Action::ScrollPage { delta: -1 }, "ScrollBar.UPPERTRACKVERT · 上一页");
+        let fwd_widget = c.widget(&page_fwd, Action::ScrollPage { delta: 1 }, "ScrollBar.LOWERTRACKVERT · 下一页");
+        c.draw_track(7, track_state(ui, &page_back), back, back_widget, false);
+        c.draw_track(6, track_state(ui, &page_fwd), fwd, fwd_widget, false);
+
         let t_state = if ui.is_pressed(&thumb_id) { 3 } else if ui.is_hover(&thumb_id) { 2 } else { 1 };
-        let t_widget = c.widget(&thumb_id, Action::ScrollThumb, "ScrollBar.THUMBBTNVERT");
-        c.draw_state("ScrollBar", 3, t_state, thumb, t_widget);
-        let top_track = Rect::new(track.left, track.top, track.right, thumb.top);
-        let bottom_track = Rect::new(track.left, thumb.bottom, track.right, track.bottom);
-        let u_widget = c.widget(&format!("{id}_page_up"), Action::ScrollPage { delta: line_back }, "ScrollBar · 上一页");
-        let d_widget = c.widget(&format!("{id}_page_down"), Action::ScrollPage { delta: line_fwd }, "ScrollBar · 下一页");
-        c.draw_state("ScrollBar", 7, 1, top_track, u_widget);
-        c.draw_state("ScrollBar", 6, 1, bottom_track, d_widget);
-        let a_widget = c.widget(&format!("{id}_line_up"), Action::ScrollLine { delta: line_back }, "ScrollBar.ARROWBTN · UP");
-        c.draw_state("ScrollBar", 1, if ui.is_hover(&format!("{id}_line_up")) { 2 } else { 1 }, top, a_widget);
-        let b_widget = c.widget(&format!("{id}_line_down"), Action::ScrollLine { delta: line_fwd }, "ScrollBar.ARROWBTN · DOWN");
-        c.draw_state("ScrollBar", 1, if ui.is_hover(&format!("{id}_line_down")) { 6 } else { 5 }, bottom, b_widget);
+        let t_widget = c.widget(&thumb_id, Action::ScrollThumb { horizontal: false, travel }, "ScrollBar.THUMBBTNVERT");
+        c.draw_state_sizing("ScrollBar", 3, t_state, thumb, t_widget, 1);
+
+        let a_widget = c.widget(&format!("{id}_line_up"), Action::ScrollLine { delta: -1 }, "ScrollBar.ARROWBTN · UP");
+        draw_arrow(c, 1, top, a_widget, 0);
+        let b_widget = c.widget(&format!("{id}_line_down"), Action::ScrollLine { delta: 1 }, "ScrollBar.ARROWBTN · DOWN");
+        draw_arrow(c, 5, bottom, b_widget, 1);
     }
 }
 
+fn has_part(c: &Ctx, part_id: i32) -> bool {
+    c.style
+        .class_by_name("ScrollBar")
+        .map(|class| class.parts.contains_key(&part_id))
+        .unwrap_or(false)
+}
+
+fn track_state(ui: &UiState, id: &str) -> i32 {
+    if ui.is_pressed(id) {
+        3
+    } else if ui.is_hover(id) {
+        2
+    } else {
+        1
+    }
+}
+
+/// Draws an arrow button. Aero's image is a flat 17×17 background without the
+/// chevron (Windows draws it with a built-in glyph), so when the slice has too
+/// little contrast we draw the chevron ourselves.
+fn draw_arrow(c: &mut Ctx, base_state: i32, rect: Rect, widget: Option<Widget>, dir: i32) {
+    let Some(widget) = widget else {
+        return;
+    };
+    let state = if c.ui.is_pressed(&widget.id) {
+        base_state + 2
+    } else if c.ui.is_hover(&widget.id) {
+        base_state + 1
+    } else {
+        base_state
+    };
+    let stats = c
+        .scene
+        .image_slice_stats(c.style, "ScrollBar", 1, state);
+    let flat = stats.map(|(min, max, _)| max.saturating_sub(min) < 40).unwrap_or(true);
+    let transparent = matches!(
+        c.style
+            .effective_prop_map("ScrollBar", 1, state)
+            .get(&crate::render::scene::ids::TRANSPARENT)
+            .map(|p| &p.value),
+        Some(PropValue::Bool(true))
+    );
+    if transparent {
+        c.draw_state_keyed("ScrollBar", 1, state, rect, Some(widget));
+    } else {
+        c.draw_state("ScrollBar", 1, state, rect, Some(widget));
+    }
+    if flat {
+        let average = stats.map(|(_, _, avg)| avg).unwrap_or(150);
+        let color = if average > 140 {
+            Color::rgb(0x55, 0x55, 0x55)
+        } else {
+            Color::rgb(0xe8, 0xe8, 0xe8)
+        };
+        chevron(c, rect, dir, color);
+    }
+}
+
+fn chevron(c: &mut Ctx, rect: Rect, dir: i32, color: Color) {
+    let cx = (rect.left + rect.right) / 2;
+    let cy = (rect.top + rect.bottom) / 2;
+    let size = (rect.width().min(rect.height()) / 6).clamp(2, 4);
+    let (x0, y0, x1, y1, x2, y2) = match dir {
+        0 => (cx - size, cy + size / 2, cx, cy - size / 2, cx + size, cy + size / 2),
+        1 => (cx - size, cy - size / 2, cx, cy + size / 2, cx + size, cy - size / 2),
+        2 => (cx + size / 2, cy - size, cx - size / 2, cy, cx + size / 2, cy + size),
+        _ => (cx - size / 2, cy - size, cx + size / 2, cy, cx - size / 2, cy + size),
+    };
+    line(c, x0, y0, x1, y1, color, 2);
+    line(c, x1, y1, x2, y2, color, 2);
+}
+
+fn line(c: &mut Ctx, x0: i32, y0: i32, x1: i32, y1: i32, color: Color, thickness: i32) {
+    let (mut x, mut y) = (x0, y0);
+    let dx = (x1 - x0).abs();
+    let dy = -(y1 - y0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut error = dx + dy;
+    loop {
+        c.scene
+            .canvas
+            .fill_rect(Rect::new(x, y, x + thickness, y + thickness), color);
+        if x == x1 && y == y1 {
+            break;
+        }
+        let doubled = 2 * error;
+        if doubled >= dy {
+            error += dy;
+            x += sx;
+        }
+        if doubled <= dx {
+            error += dx;
+            y += sy;
+        }
+    }
+}
 const TABS: [&str; 4] = ["按钮", "输入", "列表", "关于"];
 
 /// One tab consists of three parts: left edge, stretched middle, right edge.

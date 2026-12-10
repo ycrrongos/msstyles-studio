@@ -9,6 +9,8 @@ Windows 10/11 主题（`.msstyles`，Vista+ 格式）可视化编辑器：在合
   - 两种窗口框架：Windows Basic（`Window`）与现代 DWM（`DWMWindow`，图集部件）都能预览并一键切换；现代框架带 Win8 / Win10 / Win11 预设，默认从主题读取标题栏高与边框
   - E 检查：右侧列出该控件的全部状态样式，点任意状态单独预览；每个属性带中文说明，可直接改颜色/开关/枚举/边距并保存回 `.msstyles`
   - 文件管理器：VSCode 风格目录树，浏览磁盘、绝对路径打开 `.msstyles`，支持显示/隐藏与刷新
+  - 滚动条：轨道按轴向平铺、箭头/滑块状态、按真实行程拖拽，透明色键抠掉箭头背景图
+  - 状态栏缩放柄、滚动条抓手等细节也已补上
   - 图片编辑：九宫格边距、9 宫格预览、亮度/对比度/饱和度、替换图片、保存回 `.msstyles`（自动备份）
 
 ![控件预览与属性讲解](docs/images/inspector-help.png)
@@ -128,6 +130,18 @@ Windows 10/11 的 msstyles 里同时有两套外框：
   [Property Identifiers (Windows Controls)](https://learn.microsoft.com/zh-cn/windows/win32/controls/property-typedefs)
   + 主题制作经验；没有把握的保持原样，不编造。
 
+## 滚动条与控件复查
+
+滚动条这一轮做了比较彻底的修正：
+
+- 点击箭头/轨道原来只写进 `scrollbar_v_line_down` 这类 widget id，渲染却读基础 id，所以“点了没反应”——现在统一映射到基础 id；
+- 拖拽原来硬编码 220px 满量程，现在把真实可移动距离 `travel` 传给状态机，1px 对应 1px，拖出边界会钳制；
+- 轨道按轴向平铺：Aero 的 1px 渐变走九宫格，MaoyuNing 这种箭头花纹按整图平铺，不再拉成巨大的 X；
+- 箭头/轨道/滑块补了 normal / hot / pressed；Aero 的箭头图只有底色时，用画布补一个 chevron；
+- `TRANSPARENT=true` 但没写 `TRANSPARENTCOLOR` 的主题，取切片左上角颜色做色键，去掉白底方块；
+- 补了滚动条抓手和状态栏右下角缩放柄；TrackBar 的点击/拖拽也改成按真实轨道宽度映射。
+
+![滚动条](docs/images/scrollbars.png)
 ## 属性编辑与写回
 
 属性面板里每个可编辑属性都有输入控件：颜色选择器、枚举胶囊、数字框、复选框、四边边距。
