@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::color::Rect;
+use crate::render::frame::ModernPreset;
 use crate::render::scene::Region;
 
 /// Which window frame to compose.
@@ -111,6 +112,7 @@ pub struct UiState {
     spin: BTreeMap<String, i32>,
     edit_focus: Option<String>,
     frame: FrameStyle,
+    modern_preset: ModernPreset,
     inspect: Option<String>,
     forced_state: Option<i32>,
     drag: Option<(String, Drag)>,
@@ -138,6 +140,7 @@ impl Default for UiState {
             spin: BTreeMap::new(),
             edit_focus: None,
             frame: FrameStyle::Basic,
+            modern_preset: ModernPreset::Auto,
             inspect: None,
             forced_state: None,
             drag: None,
@@ -195,6 +198,19 @@ impl UiState {
             false
         } else {
             self.frame = frame;
+            true
+        }
+    }
+
+    pub fn modern_preset(&self) -> ModernPreset {
+        self.modern_preset
+    }
+
+    pub fn set_modern_preset(&mut self, preset: ModernPreset) -> bool {
+        if self.modern_preset == preset {
+            false
+        } else {
+            self.modern_preset = preset;
             true
         }
     }

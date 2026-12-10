@@ -189,3 +189,30 @@ fn image_resources_list_and_decode() {
     let bitmap = studio_core::render::decode_png(&png).expect("decode exported png");
     assert_eq!((bitmap.width, bitmap.height), (13, 66));
 }
+
+#[test]
+fn frame_presets_and_auto_metrics() {
+    use studio_core::render::{frame_metrics, ModernPreset};
+    let style = VisualStyle::from_file(fixture("aero-26100.msstyles")).expect("parse aero");
+
+    let auto = frame_metrics(&style, ModernPreset::Auto);
+    assert!(auto.caption_height >= 30, "caption={}", auto.caption_height);
+    assert!(auto.button_w >= 40 && auto.button_h >= 20, "button={}x{}", auto.button_w, auto.button_h);
+    assert_eq!(auto.radius, 8, "Win11 themes auto-detect rounded corners");
+
+    let win8 = frame_metrics(&style, ModernPreset::Win8);
+    assert_eq!(win8.radius, 0);
+    let win10 = frame_metrics(&style, ModernPreset::Win10);
+    assert_eq!(win10.radius, 0);
+    let win11 = frame_metrics(&style, ModernPreset::Win11);
+    assert_eq!(win11.radius, 8);
+    assert!(win11.caption_height > win8.caption_height);
+}
+
+#[test]
+fn filesystem_listing_uses_plain_absolute_paths() {
+    let (resolved, entries) = studio_core::fs::list(".").expect("list current dir");
+    assert!(!resolved.starts_with(r"\\?\"), "verbatim prefix leaked: {resolved}");
+    assert!(entries.iter().any(|e| e.is_dir), "expected at least one directory");
+    assert!(entries.iter().all(|e| !e.path.starts_with(r"\\?\")), "child path has verbatim prefix");
+}

@@ -22,11 +22,13 @@ const state = {
   summary: null,
   scene: "controls",
   frame: "modern",
+  preset: "auto",
   payload: null,
   selected: null,
   inspect: null,
   loadPropsAfterUp: false,
   scale: 1,
+  loadToken: 0,
 };
 
 function toast(message) {
@@ -74,9 +76,21 @@ async function drainEvents() {
 
 // --- data flow -------------------------------------------------------------
 
-async function openStyle(path) {
+let openQueue = Promise.resolve();
+
+// Serialize opens: two concurrent `/api/open` calls can otherwise race on the
+// server and leave the canvas showing the previous theme.
+function openStyle(path) {
+  const run = openQueue.then(() => doOpenStyle(path));
+  openQueue = run.catch(() => {});
+  return run;
+}
+
+async function doOpenStyle(path) {
+  const token = ++state.loadToken;
   try {
     const summary = JSON.parse(await call("open_style", { path }));
+    if (token !== state.loadToken) return;
     state.summary = summary;
     state.selected = null;
     state.inspect = null;
@@ -87,7 +101,9 @@ async function openStyle(path) {
       `${summary.platform} · ${s.classes} 类 · ${s.parts} 部件 · ${s.states} 状态 · ${s.properties} 属性 · ${s.colors} 颜色 · ${s.uniqueImages} 图`;
     resetInspector();
     const data = JSON.parse(await call("preview", {}));
+    if (token !== state.loadToken) return;
     applyPayload(data);
+    markActivePath(summary.path);
   } catch (error) {
     toast(String(error));
   }
@@ -104,6 +120,11 @@ function applyPayload(data) {
     state.scene = data.scene;
     syncSceneTabs();
   }
+  if (data.preset && data.preset !== state.preset) {
+    state.preset = data.preset;
+    el("preset-select").value = data.preset;
+  }
+  if (data.metrics) el("frame-metrics").textContent = data.metrics;
   if (data.frame && data.frame !== state.frame) {
     state.frame = data.frame;
     syncFrameTabs();
@@ -353,6 +374,10 @@ function bind() {
     });
   });
 
+  el("preset-select").addEventListener("change", (event) => {
+    if (!state.summary) return;
+    sendEvent("preset", -1, -1, { value: event.target.value });
+  });
   document.querySelectorAll(".frame-tab").forEach((tab) => {
     tab.addEventListener("click", () => {
       if (!state.summary) return;
@@ -523,6 +548,7 @@ function editorPoint(event) {
 
 async function boot() {
   bind();
+  void initExplorer();
   syncSceneTabs();
   syncFrameTabs();
   if (!tauriInvoke && location.protocol === "file:") {
@@ -779,4 +805,107 @@ function exportEditorImage() {
 
 function closeEditor() {
   el("editor").classList.add("hidden");
+}
+
+// --- VSCode-like file explorer ---------------------------------------------
+
+const fsState = { cache: new Map() };
+
+async function fsList(path) {
+  const data = JSON.parse(await call("fs", { path }));
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+
+function iconFor(kind, isDir) {
+  switch (kind) {
+    case "msstyles": return "🎨";
+    case "theme": return "🎨";
+    case "dll": return "⚙";
+    case "image": return "🖼";
+    case "text": return "📄";
+    default: return isDir ? "📁" : "📄";
+  }
+}
+
+function renderEntries(entries, container, depth) {
+  for (const entry of entries) {
+    const row = document.createElement("div");
+    row.className = "tree-row" + (entry.kind === "msstyles" ? " theme" : "");
+    row.dataset.path = entry.path;
+    row.style.paddingLeft = 6 + depth * 12 + "px";
+    const chev = document.createElement("span");
+    chev.className = "chev";
+    chev.textContent = entry.isDir ? "▸" : "";
+    const icon = document.createElement("span");
+    icon.className = "icon";
+    icon.textContent = iconFor(entry.kind, entry.isDir);
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = entry.name;
+    row.append(chev, icon, name);
+
+    const children = document.createElement("div");
+    children.className = "tree-children hidden";
+    container.append(row, children);
+
+    row.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      if (entry.isDir) {
+        if (!children.classList.contains("hidden")) {
+          children.classList.add("hidden");
+          chev.textContent = "▸";
+          return;
+        }
+        if (!children.dataset.loaded) {
+          try {
+            const data = await fsList(entry.path);
+            renderEntries(data.entries, children, depth + 1);
+            children.dataset.loaded = "1";
+          } catch (error) {
+            toast(String(error));
+            return;
+          }
+        }
+        children.classList.remove("hidden");
+        chev.textContent = "▾";
+        el("explorer-path").textContent = entry.path;
+      } else if (entry.kind === "msstyles") {
+        openStyle(entry.path);
+      } else if (entry.kind === "theme") {
+        toast("这是 .theme 文件，请打开同目录下的 .msstyles 文件");
+      }
+    });
+  }
+}
+
+async function loadRoots() {
+  try {
+    const data = await fsList("");
+    el("explorer-tree").innerHTML = "";
+    renderEntries(data.entries, el("explorer-tree"), 0);
+    el("explorer-path").textContent = "此电脑";
+  } catch (error) {
+    toast(String(error));
+  }
+}
+
+function markActivePath(path) {
+  document.querySelectorAll(".tree-row.active").forEach((row) => row.classList.remove("active"));
+  for (const row of document.querySelectorAll(".tree-row")) {
+    if (row.dataset.path === path) {
+      row.classList.add("active");
+      row.scrollIntoView({ block: "nearest" });
+      break;
+    }
+  }
+}
+
+async function initExplorer() {
+  el("explorer-toggle").addEventListener("click", () => el("layout").classList.toggle("explorer-hidden"));
+  el("explorer-refresh").addEventListener("click", () => {
+    fsState.cache.clear();
+    void loadRoots();
+  });
+  await loadRoots();
 }

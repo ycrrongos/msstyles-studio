@@ -85,11 +85,15 @@ impl Session {
         let preview = web::preview_json(&self.scene).unwrap_or_else(|e| format!("{{\"error\":{}}}", web::json_str(&e)));
         let inspect = self.inspect_json().unwrap_or_else(|| "null".to_string());
         format!(
-            "{{\"preview\":{},\"inspect\":{},\"scene\":{},\"frame\":{},\"widget\":{}}}",
+            "{{\"preview\":{},\"inspect\":{},\"scene\":{},\"frame\":{},\"preset\":{},\"metrics\":{},\"widget\":{}}}",
             preview,
             inspect,
             web::json_str(self.kind.as_str()),
             web::json_str(self.ui.frame_style().as_str()),
+            web::json_str(self.ui.modern_preset().as_str()),
+            web::json_str(
+                &crate::render::frame::metrics(&self.style, self.ui.modern_preset()).label
+            ),
             web::json_str(self.ui.hover().unwrap_or(""))
         )
     }
@@ -202,6 +206,10 @@ impl Session {
             "frame" => {
                 let style = crate::render::ui::FrameStyle::from_name(value.unwrap_or("modern"));
                 self.ui.set_frame(style)
+            }
+            "preset" => {
+                let preset = crate::render::frame::ModernPreset::from_name(value.unwrap_or("auto"));
+                self.ui.set_modern_preset(preset)
             }
             _ => false,
         };

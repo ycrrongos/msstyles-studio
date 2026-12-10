@@ -6,11 +6,14 @@ Windows 10/11 主题（`.msstyles`，Vista+ 格式）可视化编辑器：在合
 - 当前阶段：**M3 起步**（预览 / 检查 / 图片编辑已可用）
   - 解析：三份真实主题与 msstyleEditor 参考实现**逐属性一致**（9071 / 11576 / 5316 条）
   - 控件预览：对照 msstyleEditor 的 Control Demo 补齐常用控件，点击按 Windows 逻辑操作
-  - 两种窗口框架：Windows Basic（`Window`）与现代 DWM（`DWMWindow`，图集部件）都能预览并一键切换
+  - 两种窗口框架：Windows Basic（`Window`）与现代 DWM（`DWMWindow`，图集部件）都能预览并一键切换；现代框架带 Win8 / Win10 / Win11 预设，默认从主题读取标题栏高与边框
   - E 检查：右侧列出该控件的全部状态样式，点任意状态单独预览；每个属性带中文说明
+  - 文件管理器：VSCode 风格目录树，浏览磁盘、绝对路径打开 `.msstyles`，支持显示/隐藏与刷新
   - 图片编辑：九宫格边距、9 宫格预览、亮度/对比度/饱和度、替换图片、保存回 `.msstyles`（自动备份）
 
 ![控件预览与属性讲解](docs/images/inspector-help.png)
+
+![文件管理器](docs/images/explorer.png)
 
 ## 目录
 
@@ -61,7 +64,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\ref-dump\compare.ps1
 
 # 离线渲染预览：两种场景 + 两种窗口框架
 cargo run -p studio-cli -- preview fixtures\aero-26100.msstyles --scene controls --out work\controls.png
-cargo run -p studio-cli -- preview fixtures\aero-26100.msstyles --scene window --frame modern --out work\modern.png
+cargo run -p studio-cli -- preview fixtures\aero-26100.msstyles --scene window --frame modern --preset win11 --out work\modern.png
 cargo run -p studio-cli -- preview fixtures\aero-26100.msstyles --scene window --frame basic --out work\basic.png
 
 # 导出某张图（调试图片解码/预乘 alpha）
@@ -89,6 +92,33 @@ Windows 10/11 的 msstyles 里同时有两套外框：
 
 （截图是 `MaoyuNing`：它的现代框架图集本身就是 macOS 风格三色圆点，预览如实画出。）
 
+### 现代框架预设（Win8 / Win10 / Win11）
+
+| 预设 | 圆角 | 标题栏高 | 标题按钮 |
+|---|---|---|---|
+| Win8 | 0 | 30 | 45×29 |
+| Win10 | 0 | 30 | 46×30 |
+| Win11 | 8 | 32 | 46×30 |
+| 自动（默认） | 读平台 | 读 `CAPTIONBARHEIGHT` + 8 | 读 `DWMWindow` 图集 |
+
+“自动”从主题里读标题栏高（系统度量 1205）、边框（1201）和标题按钮大小（`BUTTONACTIVECAPTION` 的
+`ATLASRECT`/`IMAGECOUNT`）；圆角不在 msstyles 里（Win11 是 DWM 偏好），按检测到的平台给 0 或 8。
+工具栏下拉框实时显示“自动 · Win11（圆角 8）”这样的摘要。
+
+![Win8 预设](docs/images/frame-win8.png)
+![Win11 预设](docs/images/frame-win11.png)
+
+## 文件管理器与绝对路径
+
+左侧是 VSCode 风格的资源管理器：
+
+- 盘符 → 目录懒加载展开，目录在前、文件在后，按名称排序；
+- `.msstyles` 高亮，单击直接打开（绝对路径），打开后对应行高亮；
+- `.theme` 会提示打开同目录的 `.msstyles`；`⟳` 刷新；顶部“文件”按钮显示/隐藏侧栏；
+- 路径输入框同样接受绝对路径，状态栏显示完整路径；
+- 后端会去掉 Windows `\\?\` 前缀，树里看到的都是普通 `C:\...` 路径。
+
+![文件管理器](docs/images/explorer.png)
 ## 属性讲解
 
 - Inspector 每个属性一行中文说明，例如 `SIZINGMARGINS` → “九宫格边距（左、上、右、下）：四边保持原样，只拉伸中间”；

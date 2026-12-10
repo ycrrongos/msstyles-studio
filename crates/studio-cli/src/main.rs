@@ -121,6 +121,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut out: Option<PathBuf> = None;
             let mut regions: Option<PathBuf> = None;
             let mut frame = "basic".to_string();
+            let mut preset = "auto".to_string();
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -131,6 +132,10 @@ fn run(args: &[String]) -> Result<(), String> {
                     "--frame" => {
                         i += 1;
                         frame = args.get(i).ok_or("--frame 需要 basic 或 modern")?.clone();
+                    }
+                    "--preset" => {
+                        i += 1;
+                        preset = args.get(i).ok_or("--preset 需要 auto/win8/win10/win11")?.clone();
                     }
                     "--out" => {
                         i += 1;
@@ -151,6 +156,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let ui = studio_core::render::UiState::demo_defaults();
             let mut ui = ui;
             ui.set_frame(studio_core::render::ui::FrameStyle::from_name(&frame));
+            ui.set_modern_preset(studio_core::render::ModernPreset::from_name(&preset));
             let scene = match scene_name.as_str() {
                 "window" => studio_core::render::window_scene(&style, &ui),
                 "controls" => studio_core::render::controls_scene(&style, &ui),
@@ -703,6 +709,11 @@ fn handle_http(
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
             let json = studio_core::web::props_json(&loaded.session.style, &class, part, state_id);
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
+        "/api/fs" => {
+            let path = query_get(query, "path").unwrap_or_default();
+            let json = studio_core::fs::list_json(&path);
             respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
         "/api/images" => {

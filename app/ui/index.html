@@ -17,10 +17,19 @@
         <input id="path" type="text" spellcheck="false" placeholder="C:\Windows\Resources\Themes\aero\aero.msstyles" />
         <button id="open" class="primary">打开</button>
       </div>
+      <button id="explorer-toggle" class="toolbtn" title="显示/隐藏文件管理器">文件</button>
       <div id="samples" class="samples"></div>
     </header>
 
-    <main class="layout">
+    <main class="layout" id="layout">
+      <aside class="explorer" id="explorer">
+        <div class="explorer-head">
+          <span>资源管理器</span>
+          <button id="explorer-refresh" title="刷新">⟳</button>
+        </div>
+        <div class="explorer-path" id="explorer-path">此电脑</div>
+        <div class="explorer-tree" id="explorer-tree"></div>
+      </aside>
       <section class="stage-pane">
         <div class="stage-toolbar">
           <div class="scene-tabs" role="tablist">
@@ -31,6 +40,13 @@
             <button class="frame-tab" data-frame="modern">现代框架</button>
             <button class="frame-tab" data-frame="basic">Basic 框架</button>
           </div>
+          <select id="preset-select" class="preset-select" title="现代框架预设（自动会读主题里的标题栏高度/边框/按钮尺寸）">
+            <option value="auto">自动（读主题）</option>
+            <option value="win8">Win8</option>
+            <option value="win10">Win10</option>
+            <option value="win11">Win11</option>
+          </select>
+          <span id="frame-metrics" class="frame-metrics"></span>
           <div class="keys"><kbd>E</kbd> 检查 · <kbd>Esc</kbd> 退出 · 点击按 Windows 逻辑操作</div>
           <button id="open-editor" class="toolbtn">图片编辑器</button>
           <div id="stage-info" class="stage-info">未打开主题</div>

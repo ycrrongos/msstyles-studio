@@ -204,20 +204,24 @@ fn window_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
 /// painted by DWM (not by a themed bitmap), so it uses the theme's text colour
 /// plus a neutral surface. Basic themes keep the classic `Window` frame instead.
 fn modern_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
-    let radius = 8;
-    let caption_h = 32;
+    let metrics = crate::render::frame::metrics(c.style, ui.modern_preset());
+    let radius = metrics.radius.max(0);
+    let caption_h = metrics.caption_height.max(24);
+    let border_w = metrics.border.clamp(1, 6);
     let border = Color::rgb(0xc4, 0xc8, 0xcc);
     let surface = Color::rgb(0xff, 0xff, 0xff);
 
-    // Soft shadow behind the rounded window.
-    c.scene.canvas.fill_round_rect(
-        Rect::new(win.left - 5, win.top - 3, win.right + 5, win.bottom + 9),
-        radius + 5,
-        Color::rgba(0x00, 0x00, 0x00, 36),
-    );
+    // Soft shadow behind the window (Windows 8+ DWM always draws one).
+    if metrics.shadow {
+        c.scene.canvas.fill_round_rect(
+            Rect::new(win.left - 5, win.top - 3, win.right + 5, win.bottom + 9),
+            radius + 5,
+            Color::rgba(0x00, 0x00, 0x00, 36),
+        );
+    }
     c.scene.canvas.fill_round_rect(win, radius, border);
-    let inner = win.inset(Margins::new(1, 1, 1, 1));
-    c.scene.canvas.fill_round_rect(inner, radius - 1, surface);
+    let inner = win.inset(Margins::new(border_w, border_w, border_w, border_w));
+    c.scene.canvas.fill_round_rect(inner, (radius - border_w).max(0), surface);
 
     let caption_bottom = inner.top + caption_h;
     // Title text colour comes from DWMWindow.TOPFRAME(ACTIVE).
@@ -230,8 +234,9 @@ fn modern_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
         Some(PropValue::Color(color)) => *color,
         _ => Color::rgb(0x1a, 0x1a, 0x1a),
     };
+    let title_top = inner.top + (caption_h - 20) / 2;
     c.text(
-        Rect::new(inner.left + 14, inner.top + 7, inner.right - 170, caption_bottom - 5),
+        Rect::new(inner.left + 14, title_top, inner.right - metrics.button_w * 3 - 40, title_top + 20),
         title,
         text_color,
         13,
@@ -241,25 +246,25 @@ fn modern_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
 
     // Caption buttons: DWMWindow atlas glyphs (96 DPI variants).
     let glyphs = [
-        ("cap_min", 23, "MINBUTTON", "DWMWindow.BUTTONMINGLYPH96"),
-        ("cap_max", 19, "MAXBUTTON", "DWMWindow.BUTTONMAXGLYPH96"),
-        ("cap_close", 11, "CLOSEBUTTON", "DWMWindow.BUTTONCLOSEGLYPH96"),
+        ("cap_min", 23, "DWMWindow.BUTTONMINGLYPH96"),
+        ("cap_max", 19, "DWMWindow.BUTTONMAXGLYPH96"),
+        ("cap_close", 11, "DWMWindow.BUTTONCLOSEGLYPH96"),
     ];
-    let button_w = 46;
-    let button_h = 30;
+    let button_w = metrics.button_w;
+    let button_h = metrics.button_h;
     let gap = 2;
-    for (i, (id, glyph_part, part_name, label)) in glyphs.iter().enumerate() {
-        let right = win.right - 8 - (3 - 1 - i as i32) * (button_w + gap);
-        let rect = Rect::new(right - button_w, inner.top + 1, right, inner.top + 1 + button_h);
+    let button_top = inner.top + (caption_h - button_h) / 2;
+    for (i, (id, glyph_part, label)) in glyphs.iter().enumerate() {
+        let right = win.right - border_w - (2 - i as i32) * (button_w + gap);
+        let rect = Rect::new(right - button_w, button_top, right, button_top + button_h);
         let state = if ui.is_pressed(id) { 3 } else if ui.is_hover(id) { 2 } else { 1 };
         if state >= 2 {
             let bg = if state == 3 { Color::rgb(0xd6, 0xd6, 0xd6) } else { Color::rgb(0xe8, 0xe8, 0xe8) };
             c.scene.canvas.fill_round_rect(rect, 4, bg);
         }
         let widget = c.widget(id, Action::Press, label);
-        // TRUESIZE draws the 16×14 glyph centered in the button rect.
+        // TRUESIZE draws the glyph centered in the button rect.
         c.draw_state("DWMWindow", *glyph_part, state, rect, widget);
-        let _ = (part_name, i);
     }
 
     // Client area below the caption.
