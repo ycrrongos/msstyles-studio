@@ -100,6 +100,11 @@ impl<'a> Ctx<'a> {
             .draw_widget(self.style, class, part_id, state_id, rect, widget)
     }
 
+    /// Draws a decorative part without adding a hit region.
+    fn paint(&mut self, class: &str, part_id: i32, state_id: i32, rect: Rect) -> bool {
+        self.scene
+            .paint_widget(self.style, class, part_id, state_id, rect)
+    }
     /// Scrollbar track: repeat the state slice along the scroll axis.
     /// Like [`Ctx::draw_state`], but keys out the image's corner colour
     /// (`TRANSPARENT` parts such as scrollbar arrows).
@@ -236,6 +241,7 @@ fn toolbar_extra(c: &mut Ctx, ui: &UiState, x: i32, toolbar: Rect) {
     };
     let widget = c.widget(id, Action::Press, "Toolbar.DROPDOWNBUTTON");
     c.draw_state("Toolbar", 2, state, rect, widget);
+    c.glyph_fallback("Toolbar", 2, state, rect, 1);
 }
 /// Draws the window frame + caption; returns the client rectangle.
 fn window_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
@@ -683,6 +689,7 @@ fn combo(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect, editable: bool, disabl
     if !disabled {
         let widget = c.widget(&format!("{id}_arrow"), Action::ComboToggle, "Combobox.DROPDOWNBUTTON");
         c.draw_state("Combobox", 1, arrow_state, arrow, widget);
+        c.glyph_fallback("Combobox", 1, arrow_state, arrow, 1);
     }
 
     let value = ui.combo_value(id).min(COMBO_ITEMS.len() - 1);
@@ -736,6 +743,8 @@ fn spin_buttons(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
     let down_widget = c.widget(&down_id, Action::Spin { delta: -1 }, "Spin.DOWN");
     c.draw_state("Spin", 1, up_state, up, up_widget);
     c.draw_state("Spin", 2, down_state, down, down_widget);
+    c.glyph_fallback("Spin", 1, up_state, up, 0);
+    c.glyph_fallback("Spin", 2, down_state, down, 1);
 }
 
 fn link(c: &mut Ctx, text: &str, rect: Rect) {
@@ -816,6 +825,7 @@ fn list_view(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
         if x == 0 && c.style.class_by_name("Header").map(|cl| cl.parts.contains_key(&4)).unwrap_or(false) {
             let arrow = Rect::new(header.right - 10, header.top + 8, header.right - 2, header.top + 18);
             c.draw_state("Header", 4, 1, arrow, None);
+            c.glyph_fallback("Header", 4, 1, arrow, 1);
         }
         c.text(
             Rect::new(header.left + 6, header.top + 4, header.right - 4, header.bottom - 2),
@@ -1052,6 +1062,28 @@ fn draw_arrow(c: &mut Ctx, base_state: i32, rect: Rect, widget: Option<Widget>, 
     }
 }
 
+impl Ctx<'_> {
+    /// Some theme parts are only the button background; Windows draws the
+    /// arrow/chevron glyph itself (combobox dropdown, spinner arrows). When the
+    /// image slice has no contrasting glyph, draw one so the control is not an
+    /// empty square.
+    fn glyph_fallback(&mut self, class: &str, part_id: i32, state_id: i32, rect: Rect, dir: i32) {
+        let contrast = self
+            .scene
+            .image_slice_center_contrast(self.style, class, part_id, state_id)
+            .unwrap_or(0);
+        if contrast >= 40 {
+            return;
+        }
+        let average = 150;
+        let color = if average > 140 {
+            Color::rgb(0x55, 0x55, 0x55)
+        } else {
+            Color::rgb(0xe8, 0xe8, 0xe8)
+        };
+        chevron(self, rect, dir, color);
+    }
+}
 fn chevron(c: &mut Ctx, rect: Rect, dir: i32, color: Color) {
     let cx = (rect.left + rect.right) / 2;
     let cy = (rect.top + rect.bottom) / 2;
@@ -1093,14 +1125,14 @@ fn line(c: &mut Ctx, x0: i32, y0: i32, x1: i32, y1: i32, color: Color, thickness
 }
 const TABS: [&str; 4] = ["按钮", "输入", "列表", "关于"];
 
-/// One tab consists of three parts: left edge, stretched middle, right edge.
-/// A single TABITEM image is only ~5 px wide (one slice per state), so drawing
-/// it alone stretches an edge and looks like a thin bar.
+/// A tab is a flat body plus the theme's narrow left/right edge strips. The
+/// middle part is not drawn: its image is only a few pixels wide and would have
+/// to be stretched across the whole tab.
 fn tab_item(c: &mut Ctx, ui: &UiState, id: &str, index: usize, rect: Rect, label: &str, top: bool) {
     let selected = ui.tab_index() == index;
     let hot = ui.is_hover(id);
     let state = if selected { 3 } else if hot { 2 } else { 1 };
-    let (middle, left, right) = if top { (5, 6, 7) } else { (1, 2, 3) };
+    let (_, left, right) = if top { (5, 6, 7) } else { (1, 2, 3) };
     let edge = (rect.width() / 2).min(5);
     let widget = c.widget(id, Action::Tab { index }, &format!("Tab.TOPTABITEM · {label}"));
 
@@ -1121,10 +1153,15 @@ fn tab_item(c: &mut Ctx, ui: &UiState, id: &str, index: usize, rect: Rect, label
     }
     let left_rect = Rect::new(rect.left, rect.top, rect.left + edge, rect.bottom);
     let right_rect = Rect::new(rect.right - edge, rect.top, rect.right, rect.bottom);
-    let mid_rect = Rect::new(rect.left + edge, rect.top, rect.right - edge, rect.bottom);
-    c.draw_state("Tab", left, state, left_rect, widget.clone());
-    c.draw_state("Tab", middle, state, mid_rect, widget.clone());
-    c.draw_state("Tab", right, state, right_rect, widget);
+    // Only the 5 px left/right edges are themed images; the middle is the flat
+    // body above. Drawing the middle strip would stretch a 5 px edge across the
+    // whole tab, which is what made some tabs look wrong.
+    let state = c.ui.state_for(id, state);
+    c.paint("Tab", left, state, left_rect);
+    c.paint("Tab", right, state, right_rect);
+    // One hit region for the whole tab (the edges used to add two extra
+    // clickable slivers per tab).
+    c.hit("Tab", 5, state, rect, widget);
     c.text(
         Rect::new(rect.left + 4, rect.top + 5, rect.right - 4, rect.bottom - 2),
         label,
@@ -1143,8 +1180,8 @@ fn tabs(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
         tab_item(c, ui, &format!("{id}_{i}"), i, tab_rect, label, true);
     }
     let pane = Rect::new(rect.left, rect.top + tab_h, rect.right, rect.bottom);
-    c.draw_state("Tab", 9, 0, pane, None);
-    c.draw_state("Tab", 10, 0, pane, None);
+    c.paint("Tab", 9, 0, pane);
+    c.paint("Tab", 10, 0, pane);
     let text = match ui.tab_index() {
         0 => "按钮页：按压 / 悬停 / 禁用状态都来自 Button 类。",
         1 => "输入页：编辑框与组合框的边框、背景取自 Edit / ComboBox。",

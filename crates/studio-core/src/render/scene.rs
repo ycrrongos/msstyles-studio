@@ -279,6 +279,24 @@ impl Scene {
         true
     }
 
+    /// Draws a widget but does not register a hit region. Used for decorative
+    /// sub-parts (tab edges, tab pane) that should not show up as clickable or
+    /// hoverable elements in the inspector.
+    pub fn paint_widget(
+        &mut self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+    ) -> bool {
+        let before = self.regions.len();
+        let drawn = self.draw_widget_override(style, class_name, part_id, state_id, rect, None, None);
+        if self.regions.len() > before {
+            self.regions.pop();
+        }
+        drawn
+    }
     /// Draws a part with colour-key transparency. Themes mark scrollbar arrow
     /// images as `TRANSPARENT` but leave `TRANSPARENTCOLOR` empty; Windows then
     /// keys the slice's corner colour, which removes the white boxes around the
@@ -361,6 +379,65 @@ impl Scene {
         }
         self.push_region(style, class_name, part_id, state_id, rect, widget);
         true
+    }
+    /// Contrast of the centre of a part's image slice. Borders are ignored, so
+    /// a flat button background with a dark 1 px border still counts as "no
+    /// glyph" and the renderer can draw a built-in chevron.
+    pub fn image_slice_center_contrast(
+        &self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+    ) -> Option<u8> {
+        let resolved = style.effective_prop_map(class_name, part_id, state_id);
+        let image_id = resolved
+            .get(&ids::IMAGEFILE)
+            .and_then(|p| image_id_of(p))
+            .or_else(|| resolved.get(&ids::IMAGEFILE1).and_then(|p| image_id_of(p)))?;
+        if !self.image_cache.lock().unwrap().contains_key(&image_id) {
+            let data = style.image(image_id)?;
+            let bitmap = decode_png(data).ok()?;
+            self.image_cache.lock().unwrap().insert(image_id, bitmap);
+        }
+        let cache = self.image_cache.lock().unwrap();
+        let bitmap = cache.get(&image_id)?;
+        let count = int_of(resolved.get(&ids::IMAGECOUNT)).unwrap_or(1).max(1);
+        let vertical = enum_of(resolved.get(&ids::IMAGELAYOUT)).unwrap_or(0) == 0;
+        let (x0, y0, width, height) = if count > 1 {
+            let index = if state_id > 0 { (state_id - 1).min(count - 1) } else { 0 };
+            if vertical {
+                let slice = bitmap.height as i32 / count;
+                (0, slice * index, bitmap.width as i32, slice)
+            } else {
+                let slice = bitmap.width as i32 / count;
+                (slice * index, 0, slice, bitmap.height as i32)
+            }
+        } else {
+            (0, 0, bitmap.width as i32, bitmap.height as i32)
+        };
+        let inset_x = (width / 5).max(2);
+        let inset_y = (height / 5).max(2);
+        let mut min = 255u8;
+        let mut max = 0u8;
+        let mut seen = false;
+        for y in y0 + inset_y..y0 + height - inset_y {
+            for x in x0 + inset_x..x0 + width - inset_x {
+                if x < 0 || y < 0 || x >= bitmap.width as i32 || y >= bitmap.height as i32 {
+                    continue;
+                }
+                let pixel = bitmap.pixels[(y as u32 * bitmap.width + x as u32) as usize];
+                if pixel.a < 8 {
+                    continue;
+                }
+                let luminance =
+                    ((pixel.r as u32 * 30 + pixel.g as u32 * 59 + pixel.b as u32 * 11) / 100) as u8;
+                min = min.min(luminance);
+                max = max.max(luminance);
+                seen = true;
+            }
+        }
+        seen.then_some(max.saturating_sub(min))
     }
     /// Draws a part by repeating its state slice along one axis (scrollbar
     /// tracks). Some themes use a 1 px gradient (Aero), others a chevron

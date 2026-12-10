@@ -451,3 +451,31 @@ fn windows_theme_test_samples_render_scrollbars_and_menu() {
         eprintln!("WindowsTheme-test not found; skipped");
     }
 }
+
+#[test]
+fn tabs_and_arrow_controls_have_clean_hit_regions() {
+    use studio_core::render::{controls_scene, UiState};
+
+    let style = VisualStyle::from_file(fixture("aero-26100.msstyles")).expect("parse aero");
+    let ui = UiState::demo_defaults();
+    let scene = controls_scene(&style, &ui);
+
+    let tabs: Vec<_> = scene.regions.iter().filter(|r| r.class == "Tab").collect();
+    assert_eq!(tabs.len(), 4, "one hit region per tab");
+    assert!(tabs.iter().all(|r| r.widget.is_some()), "no decorative tab regions");
+    for tab in &tabs {
+        assert_eq!((tab.rect.width(), tab.rect.height()), (84, 26));
+        assert!(tab.widget.as_ref().unwrap().id.starts_with("tabs_"));
+    }
+
+    // Combobox dropdown and spinner arrows stay clickable.
+    for id in ["combo_editable_arrow", "combo_list_arrow", "spin_up", "spin_down"] {
+        assert!(
+            scene
+                .regions
+                .iter()
+                .any(|r| r.widget.as_ref().map(|w| w.id.as_str()) == Some(id)),
+            "missing {id}"
+        );
+    }
+}
