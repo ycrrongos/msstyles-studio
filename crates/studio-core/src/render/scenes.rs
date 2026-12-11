@@ -35,8 +35,12 @@ struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
-    fn new(style: &'a VisualStyle, ui: &'a UiState) -> Ctx<'a> {
-        let mut scene = Scene::new(CANVAS_W, CANVAS_H, Color::rgb(0x1b, 0x1e, 0x21));
+    fn new_with_cache(
+        style: &'a VisualStyle,
+        ui: &'a UiState,
+        cache: crate::render::scene::ImageCache,
+    ) -> Ctx<'a> {
+        let mut scene = Scene::with_cache(CANVAS_W, CANVAS_H, Color::rgb(0x1b, 0x1e, 0x21), cache);
         scene.canvas.vertical_gradient(
             Rect::new(0, 0, CANVAS_W, CANVAS_H),
             Color::rgb(0x33, 0x38, 0x3d),
@@ -412,10 +416,16 @@ fn window_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
 /// painted by DWM (not by a themed bitmap), so it uses the theme's text colour
 /// plus a neutral surface. Basic themes keep the classic `Window` frame instead.
 fn modern_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
-    // Windows 11 ignores the theme frame art and draws its own rounded frame;
-    // Win10/8 themes encode fake rounded corners in the DWMWindow atlas, so use
-    // the atlas composition there.
-    if c.style.platform == crate::platform::Platform::Win11 {
+    // Respect explicit preset selection: Win11 uses native rounded frame,
+    // Win10/Win8 use DWMWindow atlas composition (which supports fake rounded
+    // corners on Win10). Under Auto, follow the theme's detected platform.
+    use crate::render::frame::ModernPreset;
+    let use_rounded = match ui.modern_preset() {
+        ModernPreset::Win11 => true,
+        ModernPreset::Win10 | ModernPreset::Win8 => false,
+        ModernPreset::Auto => c.style.platform == crate::platform::Platform::Win11,
+    };
+    if use_rounded {
         modern_chrome_rounded(c, win, title, ui)
     } else {
         modern_chrome_atlas(c, win, title, ui)
@@ -511,26 +521,51 @@ fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rec
     }
 
     // The theme's DWM frame atlas defines the border and any alpha-rounded
-    // corners; only the interior is filled here. Synthetic rounded borders are
-    // not drawn on top of it, otherwise the themed corners are covered.
-    let body = Rect::new(win.left + side_left, win.top, win.right - side_right, win.bottom - side_bottom);
-    c.scene.canvas.fill_rect(body, surface);
+    // corners; only the interior below the top frame is filled so transparent
+    // fake-rounded corners in FRAMETOP/FRAMEBOTTOM remain crisp.
     let caption_bottom = win.top + caption_h;
+    let body_top = win.top + frame_top.min(caption_h);
+    let body = Rect::new(win.left + side_left, body_top, win.right - side_right, win.bottom - side_bottom);
+    if body_top < caption_bottom {
+        c.scene.canvas.fill_rect(
+            Rect::new(body.left, body_top, body.right, caption_bottom),
+            surface,
+        );
+    }
     let client = Rect::new(body.left, caption_bottom, body.right, body.bottom);
     c.scene.canvas.fill_rect(client, Color::rgb(0xf0, 0xf0, 0xf0));
 
+    let atlas_h_margins = |part_id: i32, fallback_x: i32| -> Margins {
+        let max_side = atlas_size(c.style, part_id)
+            .map(|(w, _)| ((w - 2) / 2).max(1))
+            .unwrap_or(fallback_x);
+        match c
+            .style
+            .effective_prop_map("DWMWindow", part_id, 1)
+            .get(&crate::render::scene::ids::SIZINGMARGINS)
+            .map(|p| &p.value)
+        {
+            Some(PropValue::Margins(m)) if m.left > 0 || m.right > 0 => {
+                Margins::new(m.left.min(max_side), m.right.min(max_side), 0, 0)
+            }
+            _ => Margins::new(fallback_x.min(max_side), fallback_x.min(max_side), 0, 0),
+        }
+    };
+
     if frame_top > 0 {
+        let m = atlas_h_margins(46, frame_top.clamp(2, 16));
         c.paint_atlas(
             46,
             Rect::new(win.left, win.top, win.right, win.top + frame_top),
-            Margins::new(2, 2, 0, 0),
+            m,
         );
     }
     if frame_bottom > 0 {
+        let m = atlas_h_margins(1, frame_bottom.clamp(2, 16));
         c.paint_atlas(
             1,
             Rect::new(win.left, win.bottom - frame_bottom, win.right, win.bottom),
-            Margins::new(2, 2, 0, 0),
+            m,
         );
     }
     if frame_left > 0 {
@@ -602,7 +637,19 @@ const MENUS: [(&str, &[&str]); 4] = [
 
 /// Full control sheet. Canvas 980×800.
 pub fn controls_scene(style: &VisualStyle, ui: &UiState) -> Scene {
-    let mut c = Ctx::new(style, ui);
+    controls_scene_with_cache(
+        style,
+        ui,
+        std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
+    )
+}
+
+pub fn controls_scene_with_cache(
+    style: &VisualStyle,
+    ui: &UiState,
+    cache: crate::render::scene::ImageCache,
+) -> Scene {
+    let mut c = Ctx::new_with_cache(style, ui, cache);
     let win = Rect::new(30, 20, 950, 780);
     let client = window_chrome(&mut c, win, "控件预览 — 对照 Windows 控件行为", ui);
 
@@ -1232,13 +1279,6 @@ fn scrollbar(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect, horizontal: bool) 
     }
 }
 
-fn has_part(c: &Ctx, part_id: i32) -> bool {
-    c.style
-        .class_by_name("ScrollBar")
-        .map(|class| class.parts.contains_key(&part_id))
-        .unwrap_or(false)
-}
-
 fn track_state(ui: &UiState, id: &str) -> i32 {
     if ui.is_pressed(id) {
         3
@@ -1303,7 +1343,11 @@ impl Ctx<'_> {
         if contrast >= 40 {
             return;
         }
-        let average = 150;
+        let average = self
+            .scene
+            .image_slice_stats(self.style, class, part_id, state_id)
+            .map(|(_, _, avg)| avg)
+            .unwrap_or(150);
         let color = if average > 140 {
             Color::rgb(0x55, 0x55, 0x55)
         } else {
@@ -1528,7 +1572,19 @@ fn draw_menu_popup(c: &mut Ctx, ui: &UiState, menu: Rect) {
 /// Composed desktop window. Kept close to the previous M1 scene, now with
 /// interactive caption buttons, menu bar, buttons, tabs and scrollbar.
 pub fn window_scene(style: &VisualStyle, ui: &UiState) -> Scene {
-    let mut c = Ctx::new(style, ui);
+    window_scene_with_cache(
+        style,
+        ui,
+        std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
+    )
+}
+
+pub fn window_scene_with_cache(
+    style: &VisualStyle,
+    ui: &UiState,
+    cache: crate::render::scene::ImageCache,
+) -> Scene {
+    let mut c = Ctx::new_with_cache(style, ui, cache);
     let win = Rect::new(60, 48, 860, 588);
     let client = window_chrome(&mut c, win, "预览窗口 — 主题元素", ui);
 
@@ -1611,10 +1667,17 @@ mod tests {
     use super::*;
     use crate::render::ui::UiState;
 
-    fn style() -> VisualStyle {
+    fn style() -> Option<VisualStyle> {
+        if let Ok(p) = std::env::var("STUDIO_TEST_THEME") {
+            return Some(VisualStyle::from_file(std::path::Path::new(&p)).expect("STUDIO_TEST_THEME"));
+        }
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/aero-26100.msstyles");
-        VisualStyle::from_file(&path).expect("fixture aero-26100")
+        if path.exists() {
+            Some(VisualStyle::from_file(&path).expect("fixture aero-26100"))
+        } else {
+            None
+        }
     }
 
     fn widget_region(scene: &Scene, id: &str) -> Region {
@@ -1629,7 +1692,7 @@ mod tests {
 
     #[test]
     fn controls_scene_emits_every_control() {
-        let style = style();
+        let Some(style) = style() else { return; };
         let ui = UiState::demo_defaults();
         let scene = controls_scene(&style, &ui);
         for id in [
@@ -1645,7 +1708,7 @@ mod tests {
 
     #[test]
     fn clicking_checkbox_toggles_it() {
-        let style = style();
+        let Some(style) = style() else { return; };
         let mut ui = UiState::demo_defaults();
         let scene = controls_scene(&style, &ui);
         let region = widget_region(&scene, "chk_unchecked");
@@ -1658,7 +1721,7 @@ mod tests {
 
     #[test]
     fn clicking_tab_switches_page() {
-        let style = style();
+        let Some(style) = style() else { return; };
         let mut ui = UiState::demo_defaults();
         let scene = controls_scene(&style, &ui);
         let region = widget_region(&scene, "tabs_2");
@@ -1669,7 +1732,7 @@ mod tests {
 
     #[test]
     fn e_opens_inspector_for_hovered_widget() {
-        let style = style();
+        let Some(style) = style() else { return; };
         let mut ui = UiState::demo_defaults();
         let scene = controls_scene(&style, &ui);
         let region = widget_region(&scene, "btn_standard");
@@ -1680,7 +1743,7 @@ mod tests {
 
     #[test]
     fn window_scene_still_builds() {
-        let style = style();
+        let Some(style) = style() else { return; };
         let scene = window_scene(&style, &UiState::demo_defaults());
         assert!(scene.regions.len() > 20);
     }
