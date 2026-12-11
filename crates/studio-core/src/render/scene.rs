@@ -362,20 +362,25 @@ impl Scene {
                 Rect::new(0, 0, bitmap.width as i32, bitmap.height as i32)
             };
             let key = key_color.unwrap_or_else(|| {
-                bitmap.pixels[(slice.top.max(0) as u32 * bitmap.width + slice.left.max(0) as u32) as usize]
+                bitmap.get(slice.left.max(0) as u32, slice.top.max(0) as u32)
             });
-            let mut keyed = bitmap.clone();
-            for pixel in &mut keyed.pixels {
-                if pixel.a > 0
-                    && pixel.r == key.r
-                    && pixel.g == key.g
-                    && pixel.b == key.b
-                {
-                    pixel.a = 0;
-                }
-            }
             let source = Rect::new(slice.left, slice.top, slice.right, slice.bottom);
-            self.canvas.draw_bitmap_from(&keyed, source, rect, alpha, false);
+            if key.a == 0 {
+                // Already transparent at the key pixel: do not strip opaque black pixels.
+                self.canvas.draw_bitmap_from(bitmap, source, rect, alpha, false);
+            } else {
+                let mut keyed = bitmap.clone();
+                for pixel in &mut keyed.pixels {
+                    if pixel.a > 0
+                        && pixel.r == key.r
+                        && pixel.g == key.g
+                        && pixel.b == key.b
+                    {
+                        pixel.a = 0;
+                    }
+                }
+                self.canvas.draw_bitmap_from(&keyed, source, rect, alpha, false);
+            }
         }
         self.push_region(style, class_name, part_id, state_id, rect, widget);
         true
