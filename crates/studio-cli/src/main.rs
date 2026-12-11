@@ -741,15 +741,19 @@ fn handle_http(
             let Some(loaded) = guard.as_ref() else {
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
-            let images = studio_core::images::list_images(&loaded.session.style);
+            let images = studio_core::images::list_all_images(&loaded.session.style);
             let mut json = String::from("{\"images\":[");
             for (i, meta) in images.iter().enumerate() {
                 if i > 0 {
                     json.push(',');
                 }
                 json.push_str(&format!(
-                    "{{\"id\":{},\"width\":{},\"height\":{},\"bytes\":{}}}",
-                    meta.id, meta.width, meta.height, meta.bytes
+                    "{{\"id\":{},\"kind\":{},\"width\":{},\"height\":{},\"bytes\":{}}}",
+                    meta.id,
+                    studio_core::web::json_str(meta.kind),
+                    meta.width,
+                    meta.height,
+                    meta.bytes
                 ));
             }
             json.push_str("]}");
@@ -757,6 +761,8 @@ fn handle_http(
         }
         "/api/image" => {
             let id: i32 = query_get(query, "id").and_then(|v| v.parse().ok()).unwrap_or(-1);
+            let kind = query_get(query, "kind").unwrap_or_else(|| "IMAGE".to_string());
+            let is_stream = kind.eq_ignore_ascii_case("STREAM");
             let guard = match state.lock() {
                 Ok(g) => g,
                 Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
@@ -764,33 +770,51 @@ fn handle_http(
             let Some(loaded) = guard.as_ref() else {
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
-            let Some(png) = studio_core::images::image_png(&loaded.session.style, id) else {
+            let png = if is_stream {
+                studio_core::images::stream_png(&loaded.session.style, id)
+            } else {
+                studio_core::images::image_png(&loaded.session.style, id)
+            };
+            let Some(png) = png else {
                 return respond(&mut stream, 404, "text/plain; charset=utf-8", "没有这张图片".as_bytes());
             };
-            let (width, height) = match studio_core::render::decode_png(&png) {
+            let (width, height) = match studio_core::render::image::decode_png_straight(&png) {
                 Ok(bitmap) => (bitmap.width, bitmap.height),
                 Err(error) => {
                     return respond(&mut stream, 500, "text/plain; charset=utf-8", error.to_string().as_bytes())
                 }
             };
+            let kind_norm = if is_stream { "STREAM" } else { "IMAGE" };
+            let usage = studio_core::images::image_usage_json(&loaded.session.style, id, kind_norm);
             let json = format!(
-                "{{\"id\":{},\"width\":{},\"height\":{},\"png\":\"data:image/png;base64,{}\"}}",
+                "{{\"id\":{},\"kind\":{},\"width\":{},\"height\":{},\"usage\":{},\"png\":\"data:image/png;base64,{}\"}}",
                 id,
+                studio_core::web::json_str(kind_norm),
                 width,
                 height,
+                usage,
                 studio_core::web::base64(&png)
             );
             respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
         "/api/image_save" if is_post => {
             let text = String::from_utf8_lossy(&body);
-            let Some(id) = json_number(&text, "id") else {
+            let parsed = match studio_core::json::parse(&text) {
+                Ok(v) => v,
+                Err(e) => return respond(&mut stream, 400, "text/plain; charset=utf-8", format!("JSON 解析失败：{e}").as_bytes()),
+            };
+            let Some(id) = parsed.get("id").and_then(|v| v.as_i64()).map(|v| v as i32) else {
                 return respond(&mut stream, 400, "text/plain; charset=utf-8", "missing id".as_bytes());
             };
-            let Some(data_url) = json_string(&text, "png") else {
+            let Some(data_url) = parsed.get("png").and_then(|v| v.as_str()) else {
                 return respond(&mut stream, 400, "text/plain; charset=utf-8", "missing png".as_bytes());
             };
-            let base64 = data_url.split_once(',').map(|(_, b)| b).unwrap_or(&data_url);
+            let is_stream = parsed
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .map(|k| k.eq_ignore_ascii_case("STREAM"))
+                .unwrap_or(false);
+            let base64 = data_url.split_once(',').map(|(_, b)| b).unwrap_or(data_url);
             let bytes = match studio_core::web::base64_decode(base64) {
                 Ok(bytes) => bytes,
                 Err(error) => return respond(&mut stream, 400, "text/plain; charset=utf-8", error.as_bytes()),
@@ -803,8 +827,14 @@ fn handle_http(
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
             let path = std::path::PathBuf::from(&loaded.session.path);
-            let lang = studio_core::images::image_language(&loaded.session.style, id);
-            if let Err(error) = studio_core::images::save_image(&path, id, &bytes, lang) {
+            let res = if is_stream {
+                let lang = studio_core::images::stream_language(&loaded.session.style, id);
+                studio_core::images::save_stream(&path, id, &bytes, lang)
+            } else {
+                let lang = studio_core::images::image_language(&loaded.session.style, id);
+                studio_core::images::save_image(&path, id, &bytes, lang)
+            };
+            if let Err(error) = res {
                 return respond(&mut stream, 500, "text/plain; charset=utf-8", error.as_bytes());
             }
             if let Err(error) = loaded.session.reload() {
@@ -868,14 +898,22 @@ fn read_request(stream: &mut std::net::TcpStream) -> std::io::Result<(String, St
                         .and_then(|value| value.trim().parse::<usize>().ok())
                 })
                 .unwrap_or(0);
+            const MAX_BODY: usize = 32 * 1024 * 1024;
+            if content_length > MAX_BODY {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "request body too large"));
+            }
             while buffer.len() < header_len + content_length {
                 let n = stream.read(&mut chunk)?;
                 if n == 0 {
                     break;
                 }
                 buffer.extend_from_slice(&chunk[..n]);
+                if buffer.len() > header_len + MAX_BODY {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "request body too large"));
+                }
             }
-            let body = buffer[header_len..].to_vec();
+            let end = (header_len + content_length).min(buffer.len());
+            let body = buffer[header_len..end].to_vec();
             let line = headers.lines().next().unwrap_or("").to_string();
             let mut parts = line.split_whitespace();
             let method = parts.next().unwrap_or("").to_string();
@@ -887,22 +925,6 @@ fn read_request(stream: &mut std::net::TcpStream) -> std::io::Result<(String, St
         }
     }
     Ok((String::new(), "/".to_string(), Vec::new()))
-}
-
-fn json_number(text: &str, key: &str) -> Option<i32> {
-    let marker = format!("\"{key}\":");
-    let start = text.find(&marker)? + marker.len();
-    let rest = text[start..].trim_start();
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
-    digits.parse().ok()
-}
-
-fn json_string(text: &str, key: &str) -> Option<String> {
-    let marker = format!("\"{key}\":\"");
-    let start = text.find(&marker)? + marker.len();
-    let rest = &text[start..];
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
 }
 
 fn respond(
