@@ -112,7 +112,7 @@ fn join_display(dir: &str, name: &str) -> String {
     if dir.ends_with('\\') || dir.ends_with('/') {
         format!("{dir}{name}")
     } else {
-        format!("{dir}\\{name}")
+        format!("{dir}{}{name}", std::path::MAIN_SEPARATOR)
     }
 }
 

@@ -3,7 +3,11 @@
 
 use std::fmt::Write as _;
 
-use crate::render::scenes::{controls_scene, window_scene};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use crate::render::scene::ImageCache;
+use crate::render::scenes::{controls_scene_with_cache, window_scene_with_cache};
 use crate::render::ui::UiState;
 use crate::render::Scene;
 use crate::web;
@@ -37,6 +41,7 @@ pub struct Session {
     pub kind: SceneKind,
     pub ui: UiState,
     scene: Scene,
+    image_cache: ImageCache,
 }
 
 impl Session {
@@ -54,6 +59,7 @@ impl Session {
             kind: SceneKind::Controls,
             ui,
             scene: Scene::new(1, 1, crate::color::Color::BLACK),
+            image_cache: Arc::new(Mutex::new(HashMap::new())),
         };
         session.rebuild();
         session
@@ -61,8 +67,8 @@ impl Session {
 
     pub fn rebuild(&mut self) {
         self.scene = match self.kind {
-            SceneKind::Window => window_scene(&self.style, &self.ui),
-            SceneKind::Controls => controls_scene(&self.style, &self.ui),
+            SceneKind::Window => window_scene_with_cache(&self.style, &self.ui, Arc::clone(&self.image_cache)),
+            SceneKind::Controls => controls_scene_with_cache(&self.style, &self.ui, Arc::clone(&self.image_cache)),
         };
     }
 
@@ -75,6 +81,7 @@ impl Session {
     pub fn reload(&mut self) -> Result<(), String> {
         let style = VisualStyle::from_file(&self.path).map_err(|e| e.to_string())?;
         self.style = style;
+        self.image_cache.lock().unwrap().clear();
         self.rebuild();
         Ok(())
     }
