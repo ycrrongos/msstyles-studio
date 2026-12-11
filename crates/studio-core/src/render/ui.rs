@@ -7,7 +7,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::color::Rect;
 use crate::render::frame::ModernPreset;
 use crate::render::scene::Region;
 
@@ -525,18 +524,28 @@ fn set_track_from_left(&mut self, id: &str, left: i32, travel: i32, x: i32) {
             }
             Action::Tab { index } => self.tab = *index,
             Action::ComboToggle => {
-                self.combo_open = if self.combo_open.as_deref() == Some(widget_id.as_str()) {
+                let base = widget_id.strip_suffix("_arrow").unwrap_or(&widget_id).to_string();
+                self.combo_open = if self.combo_open.as_deref() == Some(base.as_str()) {
                     None
                 } else {
-                    Some(widget_id)
+                    Some(base)
                 };
             }
             Action::ComboSelect { index } => {
-                self.combo_value.insert(widget_id, *index);
+                let base = widget_id
+                    .rsplit_once("_item_")
+                    .map(|(prefix, _)| prefix.to_string())
+                    .unwrap_or(widget_id);
+                self.combo_value.insert(base, *index);
                 self.combo_open = None;
             }
             Action::ListSelect { index } => {
-                self.list_selected.insert(widget_id, *index);
+                let base = widget_id
+                    .rsplit_once('_')
+                    .filter(|(_, suffix)| !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()))
+                    .map(|(prefix, _)| prefix.to_string())
+                    .unwrap_or(widget_id);
+                self.list_selected.insert(base, *index);
             }
             Action::TreeExpand { node } => {
                 if !self.tree_expanded.remove(node) {
@@ -577,8 +586,13 @@ fn set_track_from_left(&mut self, id: &str, left: i32, travel: i32, x: i32) {
                 self.menu_hover = None;
             }
             Action::Spin { delta } => {
-                let value = (self.spin_value(&widget_id) + delta).clamp(0, 100);
-                self.spin.insert(widget_id, value);
+                let base = widget_id
+                    .strip_suffix("_up")
+                    .or_else(|| widget_id.strip_suffix("_down"))
+                    .unwrap_or(&widget_id)
+                    .to_string();
+                let value = (self.spin_value(&base) + delta).clamp(0, 100);
+                self.spin.insert(base, value);
             }
         }
     }
