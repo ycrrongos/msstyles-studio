@@ -1,149 +1,348 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>msstyles studio</title>
-    <link rel="stylesheet" href="style.css" />
-  </head>
-  <body>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>msstyles Studio — Windows 主题可视化工作室</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header Bar -->
     <header class="topbar">
-      <div class="brand">
-        <span class="dot"></span>
-        <strong>msstyles studio</strong>
-        <span class="tag">M2 · 控件预览</span>
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span class="brand-name">msstyles Studio</span>
+        </div>
+        <div id="theme-pill" class="theme-pill empty" title="当前加载的主题">
+          <span id="theme-name">未打开主题</span>
+          <span id="theme-meta" class="badge"></span>
+        </div>
       </div>
-      <div class="open-row">
-        <input id="path" type="text" spellcheck="false" placeholder="C:\Windows\Resources\Themes\aero\aero.msstyles" />
-        <button id="open" class="primary">打开</button>
+
+      <nav class="mode-tabs" role="tablist">
+        <button class="mode-tab active" data-mode="preview" title="交互式实时预览与点选检查 (1)">实时预览</button>
+        <button class="mode-tab" data-mode="studio" title="网页版图像编辑工坊：抠图、裁切、调色、九宫格、帧图与假圆角 (2)">图像工坊</button>
+        <button class="mode-tab" data-mode="classes" title="浏览与检索主题全部类与部件属性 (3)">类与属性</button>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="open-bar">
+          <input id="path-input" type="text" placeholder="输入 .msstyles 路径回车打开..." spellcheck="false" />
+          <button id="btn-open" class="btn primary sm">打开</button>
+        </div>
+        <select id="sample-select" class="select sm" title="快速打开样本主题">
+          <option value="">样本主题...</option>
+        </select>
       </div>
-      <button id="explorer-toggle" class="toolbtn" title="显示/隐藏文件管理器">文件</button>
-      <div id="samples" class="samples"></div>
     </header>
 
-    <main class="layout" id="layout">
-      <aside class="explorer" id="explorer">
-        <div class="explorer-head">
-          <span>资源管理器</span>
-          <button id="explorer-refresh" title="刷新">⟳</button>
+    <!-- Main 3-Column Workspace -->
+    <div class="workspace">
+      <!-- Left Sidebar -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-tabs">
+          <button class="side-tab active" data-side="explorer">文件</button>
+          <button class="side-tab" data-side="assets">图库 <span id="asset-count" class="count">0</span></button>
+          <button class="side-tab" data-side="classes">类树 <span id="class-count" class="count">0</span></button>
         </div>
-        <div class="explorer-path" id="explorer-path">此电脑</div>
-        <div class="explorer-tree" id="explorer-tree"></div>
+
+        <!-- Explorer Panel -->
+        <div id="side-explorer" class="side-panel active">
+          <div class="panel-bar">
+            <button id="fs-up" class="btn ghost xs" title="上级目录">↑ 上级</button>
+            <input id="fs-path" class="input xs" type="text" placeholder="目录路径" spellcheck="false" />
+            <button id="fs-go" class="btn ghost xs">前往</button>
+          </div>
+          <div id="fs-list" class="list-scroll"></div>
+        </div>
+
+        <!-- Assets Gallery Panel -->
+        <div id="side-assets" class="side-panel">
+          <div class="panel-bar col">
+            <input id="asset-search" class="input xs" type="search" placeholder="搜索 ID / 尺寸 (如 1348 或 64x)" />
+            <div class="chip-row">
+              <button class="chip active" data-kind="ALL">全部</button>
+              <button class="chip" data-kind="STREAM">Atlas 图集</button>
+              <button class="chip" data-kind="IMAGE">IMAGE 控件</button>
+            </div>
+          </div>
+          <div id="asset-list" class="list-scroll"></div>
+        </div>
+
+        <!-- Classes Tree Panel -->
+        <div id="side-classes" class="side-panel">
+          <div class="panel-bar">
+            <input id="class-search" class="input xs" type="search" placeholder="搜索类名 (如 Button / DWMWindow)" />
+          </div>
+          <div id="class-list" class="list-scroll"></div>
+        </div>
       </aside>
-      <section class="stage-pane">
-        <div class="stage-toolbar">
-          <div class="scene-tabs" role="tablist">
-            <button class="scene-tab" data-scene="controls">控件</button>
-            <button class="scene-tab" data-scene="window">窗口</button>
+
+      <!-- Center Stage -->
+      <main class="center-stage">
+        <!-- MODE 1: Live Interactive Preview -->
+        <section id="view-preview" class="stage-view active">
+          <div class="stage-toolbar">
+            <div class="tool-group">
+              <span class="lbl">场景</span>
+              <button class="seg active" data-scene="controls">控件总览</button>
+              <button class="seg" data-scene="window">独立窗口</button>
+            </div>
+            <div class="tool-group">
+              <span class="lbl">边框</span>
+              <button class="seg active" data-frame="modern">现代 DWM</button>
+              <button class="seg" data-frame="basic">经典 Basic</button>
+            </div>
+            <div class="tool-group">
+              <span class="lbl">系统预设</span>
+              <select id="preset-select" class="select xs">
+                <option value="auto">自动</option>
+                <option value="win11">Win11 原生圆角</option>
+                <option value="win10">Win10 图集(假圆角)</option>
+                <option value="win8">Win8 扁平</option>
+              </select>
+            </div>
+            <div class="tool-group">
+              <button id="btn-pick-mode" class="btn sm toggle" title="开启后左键点击控件直接打开右侧属性检查器；关闭时可正常点击交互（也可按 E 键检查）">点选检查</button>
+              <button id="btn-reset-ui" class="btn ghost sm" title="重置预览交互状态">重置</button>
+            </div>
+            <div class="tool-group right">
+              <select id="zoom-select" class="select xs" title="缩放比例">
+                <option value="fit">适应窗口</option>
+                <option value="1">100%</option>
+                <option value="1.25">125%</option>
+                <option value="1.5">150%</option>
+                <option value="2">200%</option>
+              </select>
+              <select id="stage-bg" class="select xs" title="背景样式">
+                <option value="dark">深色背景</option>
+                <option value="light">浅色背景</option>
+                <option value="checker">透明棋盘</option>
+              </select>
+            </div>
           </div>
-          <div class="frame-tabs" role="tablist" title="窗口框架：Windows Basic 与 DWM 现代框架">
-            <button class="frame-tab" data-frame="modern">现代框架</button>
-            <button class="frame-tab" data-frame="basic">Basic 框架</button>
-          </div>
-          <select id="preset-select" class="preset-select" title="现代框架预设（自动会读主题里的标题栏高度/边框/按钮尺寸）">
-            <option value="auto">自动（读主题）</option>
-            <option value="win8">Win8</option>
-            <option value="win10">Win10</option>
-            <option value="win11">Win11</option>
-          </select>
-          <span id="frame-metrics" class="frame-metrics"></span>
-          <div class="keys"><kbd>E</kbd> 检查 · <kbd>Esc</kbd> 退出 · 点击按 Windows 逻辑操作</div>
-          <button id="open-editor" class="toolbtn">图片编辑器</button>
-          <div id="stage-info" class="stage-info">未打开主题</div>
-        </div>
-        <div class="stage-wrap" id="stage-wrap">
-          <div class="stage-scaler" id="stage-scaler">
-            <div class="stage" id="stage">
-              <img id="canvas" alt="预览" draggable="false" />
+
+          <div id="preview-viewport" class="preview-viewport bg-dark">
+            <div id="empty-state" class="empty-state">
+              <div class="empty-icon">🎨</div>
+              <h2>欢迎使用 msstyles Studio</h2>
+              <p>从左侧文件浏览器打开任意 <code>.msstyles</code> 主题文件，即可实时交互预览、点选改色、使用网页图像工坊抠图/裁切/制作 Win10 假圆角。</p>
+            </div>
+            <div id="stage-wrap" class="stage-wrap hidden">
+              <canvas id="preview-canvas"></canvas>
               <div id="text-layer" class="text-layer"></div>
-              <div id="hover" class="hover-box hidden"></div>
-              <div id="selection" class="selection-box hidden"></div>
-              <div id="hint" class="stage-hint">打开一个 .msstyles 开始</div>
+              <div id="hover-box" class="hover-box hidden"></div>
             </div>
           </div>
-        </div>
-      </section>
 
-      <aside class="inspector">
-        <div class="inspector-head">
-          <div class="eyebrow">Inspector</div>
-          <div id="sel-title" class="sel-title">未选中元素</div>
-          <div id="sel-sub" class="sel-sub">悬停高亮；点击按控件逻辑操作；按 E 查看全部样式</div>
-          <div id="sel-help" class="sel-help"></div>
-          <div id="states" class="states hidden"></div>
-          <div class="editbar">
-            <button id="props-save" class="primary small-btn" disabled>保存属性</button>
-            <button id="props-reset" class="small-btn" disabled>撤销</button>
-            <span id="props-dirty" class="muted small"></span>
+          <div class="stage-statusbar">
+            <span id="status-hover">悬停控件查看部件，按 E 键或开启「点选检查」编辑属性</span>
+            <span id="status-metrics" class="muted"></span>
           </div>
-        </div>
-        <div id="props" class="props"></div>
-      </aside>
-    </main>
+        </section>
 
-    <footer class="statusbar">
-      <span id="status-file">—</span>
-      <span id="status-stats"></span>
-      <span id="status-hover" class="muted"></span>
-    </footer>
-
-    <div id="editor" class="editor hidden">
-      <div class="editor-panel">
-        <header class="editor-head">
-          <div>
-            <div class="eyebrow">IMAGE 编辑器</div>
-            <div id="editor-title" class="editor-title">未选择图片</div>
-            <div id="editor-size" class="muted"></div>
-          </div>
-          <div class="editor-head-actions">
-            <select id="editor-select"></select>
-            <button id="editor-close">关闭</button>
-          </div>
-        </header>
-        <div class="editor-body">
-          <div class="editor-stage-wrap">
-            <div class="editor-stage" id="editor-stage">
-              <canvas id="editor-canvas"></canvas>
-              <canvas id="editor-overlay"></canvas>
+        <!-- MODE 2: Web Image Editing Studio -->
+        <section id="view-studio" class="stage-view">
+          <div class="stage-toolbar studio-bar">
+            <div class="tool-group">
+              <span id="studio-title" class="studio-title">未选择图像资源</span>
+              <span id="studio-dims" class="badge"></span>
             </div>
-            <div class="editor-preview-wrap">
-              <div class="eyebrow">九宫格预览</div>
-              <canvas id="preview-canvas" width="220" height="90"></canvas>
+            <div class="tool-group">
+              <button id="st-undo" class="btn ghost sm" disabled title="撤销 (Ctrl+Z)">↶ 撤销</button>
+              <button id="st-redo" class="btn ghost sm" disabled title="重做 (Ctrl+Y)">↷ 重做</button>
+              <button id="st-reset" class="btn ghost sm" disabled title="恢复到主题原图">恢复原图</button>
+            </div>
+            <div class="tool-group right">
+              <label class="btn sm">
+                导入图片
+                <input id="st-import" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden />
+              </label>
+              <select id="st-fit-mode" class="select xs" title="导入缩放方式">
+                <option value="cover">裁切铺满原尺寸</option>
+                <option value="contain">等比居中适应</option>
+                <option value="stretch">拉伸匹配原尺寸</option>
+                <option value="native">保持导入原尺寸</option>
+              </select>
+              <button id="st-export" class="btn sm" disabled>导出 PNG</button>
+              <button id="st-save" class="btn primary sm" disabled>保存到主题</button>
             </div>
           </div>
-          <aside class="editor-controls">
-            <div class="editor-group">
-              <div class="editor-group-title">九宫格边距（左、上、右、下）</div>
-              <div class="margin-grid">
-                <label>左 <input id="m-left" type="number" min="0" value="0" /></label>
-                <label>上 <input id="m-top" type="number" min="0" value="0" /></label>
-                <label>右 <input id="m-right" type="number" min="0" value="0" /></label>
-                <label>下 <input id="m-bottom" type="number" min="0" value="0" /></label>
+
+          <div class="studio-body">
+            <!-- Tool Rail -->
+            <div class="tool-rail">
+              <button class="tool-btn active" data-tool="view" title="浏览与平移">🖐<span>浏览</span></button>
+              <button class="tool-btn" data-tool="wand" title="魔棒/色键抠图去背景">🪄<span>抠图</span></button>
+              <button class="tool-btn" data-tool="crop" title="框选裁切图像">✂️<span>裁切</span></button>
+              <button class="tool-btn" data-tool="brush" title="画笔绘制">🖌️<span>画笔</span></button>
+              <button class="tool-btn" data-tool="eraser" title="橡皮擦擦除透明">🧽<span>橡皮</span></button>
+              <button class="tool-btn" data-tool="eyedrop" title="吸管取色">💧<span>吸管</span></button>
+              <button class="tool-btn" data-tool="slice" title="九宫格边距与拉伸预览">⊞<span>九宫格</span></button>
+              <button class="tool-btn" data-tool="frames" title="多状态帧图切片与单帧编辑">🎞️<span>帧切片</span></button>
+              <button class="tool-btn" data-tool="round" title="假圆角透明蒙版生成器（适配 Win10 假圆角）">▢<span>假圆角</span></button>
+            </div>
+
+            <!-- Main Image Canvas Area -->
+            <div class="studio-canvas-area">
+              <div class="canvas-subbar">
+                <span id="tool-hint" class="muted">从左侧「图库」点击任意 IMAGE 或 STREAM 资源开始编辑</span>
+                <div class="tool-group right">
+                  <button id="st-zoom-out" class="btn ghost xs">-</button>
+                  <span id="st-zoom-lbl" class="zoom-lbl">200%</span>
+                  <button id="st-zoom-in" class="btn ghost xs">+</button>
+                  <button id="st-zoom-fit" class="btn ghost xs">适应</button>
+                  <select id="st-bg" class="select xs">
+                    <option value="checker">棋盘格</option>
+                    <option value="dark">深灰底</option>
+                    <option value="light">白底</option>
+                  </select>
+                </div>
               </div>
-              <div class="muted small">四边保持原样，中间拉伸；拖动画布上的虚线也可以调整。</div>
+              <div id="st-viewport" class="st-viewport bg-checker">
+                <div id="st-stage" class="st-stage">
+                  <canvas id="st-canvas"></canvas>
+                  <canvas id="st-overlay"></canvas>
+                </div>
+              </div>
             </div>
-            <div class="editor-group">
-              <div class="editor-group-title">颜色调整</div>
-              <label class="slider">亮度 <input id="adj-brightness" type="range" min="50" max="150" value="100" /><span id="adj-brightness-v">100%</span></label>
-              <label class="slider">对比度 <input id="adj-contrast" type="range" min="50" max="150" value="100" /><span id="adj-contrast-v">100%</span></label>
-              <label class="slider">饱和度 <input id="adj-saturate" type="range" min="0" max="200" value="100" /><span id="adj-saturate-v">100%</span></label>
-              <button id="editor-reset" class="small-btn">重置调整</button>
+
+            <!-- Right Tool Options & Adjustments -->
+            <div class="studio-panel">
+              <!-- Active Tool Controls -->
+              <div class="card" id="card-tool-opts">
+                <div class="card-title">当前工具参数</div>
+                <div id="tool-opts-body" class="card-body"></div>
+              </div>
+
+              <!-- Color Grading Card -->
+              <div class="card">
+                <div class="card-title">
+                  调色与着色
+                  <button id="cg-apply" class="btn primary xs">应用</button>
+                </div>
+                <div class="card-body form-grid">
+                  <label>色相 <span id="cg-hue-v">0°</span><input id="cg-hue" type="range" min="-180" max="180" value="0" /></label>
+                  <label>饱和度 <span id="cg-sat-v">0%</span><input id="cg-sat" type="range" min="-100" max="100" value="0" /></label>
+                  <label>亮度 <span id="cg-bri-v">0%</span><input id="cg-bri" type="range" min="-100" max="100" value="0" /></label>
+                  <label>对比度 <span id="cg-con-v">0%</span><input id="cg-con" type="range" min="-100" max="100" value="0" /></label>
+                  <label>透明度 <span id="cg-alp-v">100%</span><input id="cg-alp" type="range" min="0" max="100" value="100" /></label>
+                  <div class="row-inline">
+                    <label class="inline">着色 <input id="cg-tint" type="color" value="#7cc7f8" /></label>
+                    <label class="grow">强度 <span id="cg-tint-v">0%</span><input id="cg-tint-amt" type="range" min="0" max="100" value="0" /></label>
+                  </div>
+                  <div class="chip-row">
+                    <button class="chip cg-preset" data-preset="reset">重置</button>
+                    <button class="chip cg-preset" data-preset="ice">冰蓝</button>
+                    <button class="chip cg-preset" data-preset="sakura">樱粉</button>
+                    <button class="chip cg-preset" data-preset="dark">暗夜</button>
+                    <button class="chip cg-preset" data-preset="gray">去色</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Quick Resize / Fill Card -->
+              <div class="card">
+                <div class="card-title">尺寸与快速填充</div>
+                <div class="card-body form-grid">
+                  <div class="row-inline">
+                    <input id="rs-w" class="input xs num" type="number" min="1" max="4096" placeholder="宽" />
+                    <span>×</span>
+                    <input id="rs-h" class="input xs num" type="number" min="1" max="4096" placeholder="高" />
+                    <button id="rs-apply" class="btn xs">缩放</button>
+                  </div>
+                  <div class="row-inline">
+                    <input id="fill-c1" type="color" value="#7cc7f8" title="顶部颜色" />
+                    <input id="fill-c2" type="color" value="#f7b2c4" title="底部颜色" />
+                    <button id="fill-grad" class="btn xs">渐变填充</button>
+                    <button id="fill-solid" class="btn xs">纯色</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 9-Slice Live Preview Card -->
+              <div class="card" id="card-9slice">
+                <div class="card-title">九宫格拉伸预览</div>
+                <div class="card-body">
+                  <div class="margins-inputs">
+                    <label>左<input id="m-l" class="input xs num" type="number" min="0" value="4" /></label>
+                    <label>上<input id="m-t" class="input xs num" type="number" min="0" value="4" /></label>
+                    <label>右<input id="m-r" class="input xs num" type="number" min="0" value="4" /></label>
+                    <label>下<input id="m-b" class="input xs num" type="number" min="0" value="4" /></label>
+                  </div>
+                  <canvas id="slice-preview" width="240" height="72" class="slice-preview bg-checker"></canvas>
+                </div>
+              </div>
+
+              <!-- Resource Usage Refs -->
+              <div class="card">
+                <div class="card-title">引用该资源的部位</div>
+                <div id="st-refs" class="card-body ref-list muted">暂无引用信息</div>
+              </div>
             </div>
-            <div class="editor-group">
-              <div class="editor-group-title">替换</div>
-              <input id="editor-file" type="file" accept="image/png,image/*" />
-              <div class="muted small">选一张 PNG 替换当前图片（会按资源尺寸提示）。</div>
+          </div>
+        </section>
+
+        <!-- MODE 3: Class / Part / State Browser -->
+        <section id="view-classes" class="stage-view">
+          <div class="classes-browser">
+            <div class="cb-col">
+              <div class="cb-head">部件 (Parts)</div>
+              <div id="cb-parts" class="list-scroll"></div>
             </div>
-            <div class="editor-group editor-actions">
-              <button id="editor-export">导出 PNG</button>
-              <button id="editor-save" class="primary">保存到主题</button>
+            <div class="cb-col">
+              <div class="cb-head">状态 (States)</div>
+              <div id="cb-states" class="list-scroll"></div>
             </div>
-            <div id="editor-status" class="muted small"></div>
-          </aside>
+            <div class="cb-col grow">
+              <div class="cb-head">
+                <span id="cb-props-title">属性详情</span>
+                <button id="cb-save" class="btn primary xs hidden">保存修改</button>
+              </div>
+              <div id="cb-props" class="list-scroll props-list"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Right Inspector Panel -->
+      <aside id="inspector" class="inspector">
+        <div class="inspector-head">
+          <div>
+            <div id="ins-title" class="ins-title">属性检查器</div>
+            <div id="ins-sub" class="ins-sub muted">按 E 键或开启「点选检查」点击控件</div>
+          </div>
+          <button id="ins-close" class="btn ghost xs hidden" title="关闭检查 (Esc)">✕</button>
         </div>
-      </div>
+
+        <div id="ins-states" class="ins-states hidden"></div>
+
+        <div class="ins-filter-bar">
+          <input id="ins-search" class="input xs" type="search" placeholder="筛选属性名 / 类型..." />
+        </div>
+
+        <div id="ins-props" class="list-scroll props-list">
+          <div class="ins-empty">
+            <p>将鼠标移到预览中的任意控件上，按 <code>E</code> 键，或点击工具栏的「点选检查」后直接点击控件，即可在此编辑颜色、边距、枚举与跳转编辑贴图。</p>
+          </div>
+        </div>
+
+        <div id="ins-footer" class="inspector-foot hidden">
+          <span id="ins-dirty-count" class="dirty-badge">0 项未保存</span>
+          <div class="row-inline">
+            <button id="ins-discard" class="btn ghost sm">放弃</button>
+            <button id="ins-save" class="btn primary sm">保存属性</button>
+          </div>
+        </div>
+      </aside>
     </div>
 
-    <script src="app.js"></script>
-  </body>
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
 </html>
