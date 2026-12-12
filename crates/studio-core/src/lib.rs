@@ -1,4 +1,4 @@
-﻿//! Core of msstyles-studio: read Vista+ visual styles, expose a
+//! Core of msstyles-studio: read Vista+ visual styles, expose a
 //! class/part/state/property model, and (later) render preview scenes.
 
 pub mod color;
@@ -8,6 +8,7 @@ pub mod fs;
 pub mod help;
 pub mod images;
 pub mod json;
+pub mod package;
 pub mod platform;
 pub mod render;
 pub mod session;

@@ -7,7 +7,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::color::Rect;
 use crate::render::frame::ModernPreset;
 use crate::render::scene::Region;
 
@@ -114,6 +113,10 @@ pub struct UiState {
     edit_focus: Option<String>,
     frame: FrameStyle,
     modern_preset: ModernPreset,
+    window_active: bool,
+    window_maximized: bool,
+    window_size: Option<(i32, i32)>,
+    transparent_bg: bool,
     inspect: Option<String>,
     forced_state: Option<i32>,
     drag: Option<(String, Drag)>,
@@ -147,6 +150,10 @@ impl Default for UiState {
             edit_focus: None,
             frame: FrameStyle::Basic,
             modern_preset: ModernPreset::Auto,
+            window_active: true,
+            window_maximized: false,
+            window_size: None,
+            transparent_bg: false,
             inspect: None,
             forced_state: None,
             drag: None,
@@ -222,6 +229,58 @@ impl UiState {
             false
         } else {
             self.modern_preset = preset;
+            true
+        }
+    }
+
+    pub fn window_active(&self) -> bool {
+        self.window_active
+    }
+
+    pub fn set_window_active(&mut self, active: bool) -> bool {
+        if self.window_active == active {
+            false
+        } else {
+            self.window_active = active;
+            true
+        }
+    }
+
+    pub fn window_maximized(&self) -> bool {
+        self.window_maximized
+    }
+
+    pub fn set_window_maximized(&mut self, maximized: bool) -> bool {
+        if self.window_maximized == maximized {
+            false
+        } else {
+            self.window_maximized = maximized;
+            true
+        }
+    }
+
+    pub fn window_size(&self) -> Option<(i32, i32)> {
+        self.window_size
+    }
+
+    pub fn set_window_size(&mut self, size: Option<(i32, i32)>) -> bool {
+        if self.window_size == size {
+            false
+        } else {
+            self.window_size = size;
+            true
+        }
+    }
+
+    pub fn transparent_bg(&self) -> bool {
+        self.transparent_bg
+    }
+
+    pub fn set_transparent_bg(&mut self, transparent: bool) -> bool {
+        if self.transparent_bg == transparent {
+            false
+        } else {
+            self.transparent_bg = transparent;
             true
         }
     }
@@ -338,8 +397,16 @@ impl UiState {
 
     pub fn reset(&mut self) {
         let inspect = self.inspect.clone();
+        let frame = self.frame;
+        let preset = self.modern_preset;
+        let active = self.window_active;
+        let transparent = self.transparent_bg;
         *self = UiState::demo_defaults();
         self.inspect = inspect;
+        self.frame = frame;
+        self.modern_preset = preset;
+        self.window_active = active;
+        self.transparent_bg = transparent;
     }
 
     /// Pointer moved. Returns true when a redraw is needed.
@@ -525,18 +592,28 @@ fn set_track_from_left(&mut self, id: &str, left: i32, travel: i32, x: i32) {
             }
             Action::Tab { index } => self.tab = *index,
             Action::ComboToggle => {
-                self.combo_open = if self.combo_open.as_deref() == Some(widget_id.as_str()) {
+                let base = widget_id.strip_suffix("_arrow").unwrap_or(&widget_id).to_string();
+                self.combo_open = if self.combo_open.as_deref() == Some(base.as_str()) {
                     None
                 } else {
-                    Some(widget_id)
+                    Some(base)
                 };
             }
             Action::ComboSelect { index } => {
-                self.combo_value.insert(widget_id, *index);
+                let base = widget_id
+                    .rsplit_once("_item_")
+                    .map(|(prefix, _)| prefix.to_string())
+                    .unwrap_or(widget_id);
+                self.combo_value.insert(base, *index);
                 self.combo_open = None;
             }
             Action::ListSelect { index } => {
-                self.list_selected.insert(widget_id, *index);
+                let base = widget_id
+                    .rsplit_once('_')
+                    .filter(|(_, suffix)| !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()))
+                    .map(|(prefix, _)| prefix.to_string())
+                    .unwrap_or(widget_id);
+                self.list_selected.insert(base, *index);
             }
             Action::TreeExpand { node } => {
                 if !self.tree_expanded.remove(node) {
@@ -577,8 +654,13 @@ fn set_track_from_left(&mut self, id: &str, left: i32, travel: i32, x: i32) {
                 self.menu_hover = None;
             }
             Action::Spin { delta } => {
-                let value = (self.spin_value(&widget_id) + delta).clamp(0, 100);
-                self.spin.insert(widget_id, value);
+                let base = widget_id
+                    .strip_suffix("_up")
+                    .or_else(|| widget_id.strip_suffix("_down"))
+                    .unwrap_or(&widget_id)
+                    .to_string();
+                let value = (self.spin_value(&base) + delta).clamp(0, 100);
+                self.spin.insert(base, value);
             }
         }
     }

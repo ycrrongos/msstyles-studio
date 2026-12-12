@@ -3,7 +3,11 @@
 
 use std::fmt::Write as _;
 
-use crate::render::scenes::{controls_scene, window_scene};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use crate::render::scene::ImageCache;
+use crate::render::scenes::{controls_scene_with_cache, explorer_scene_with_cache, taskbar_scene_with_cache, window_scene_with_cache};
 use crate::render::ui::UiState;
 use crate::render::Scene;
 use crate::web;
@@ -13,12 +17,16 @@ use crate::VisualStyle;
 pub enum SceneKind {
     Window,
     Controls,
+    Taskbar,
+    Explorer,
 }
 
 impl SceneKind {
     pub fn from_name(name: &str) -> SceneKind {
         match name {
             "window" => SceneKind::Window,
+            "taskbar" => SceneKind::Taskbar,
+            "explorer" => SceneKind::Explorer,
             _ => SceneKind::Controls,
         }
     }
@@ -27,6 +35,8 @@ impl SceneKind {
         match self {
             SceneKind::Window => "window",
             SceneKind::Controls => "controls",
+            SceneKind::Taskbar => "taskbar",
+            SceneKind::Explorer => "explorer",
         }
     }
 }
@@ -37,12 +47,14 @@ pub struct Session {
     pub kind: SceneKind,
     pub ui: UiState,
     scene: Scene,
+    image_cache: ImageCache,
 }
 
 impl Session {
     pub fn new(style: VisualStyle, path: String) -> Session {
         let has_dwm = style.class_by_name("DWMWindow").is_some();
         let mut ui = UiState::demo_defaults();
+        ui.set_transparent_bg(true);
         ui.set_frame(if has_dwm {
             crate::render::ui::FrameStyle::Modern
         } else {
@@ -54,6 +66,7 @@ impl Session {
             kind: SceneKind::Controls,
             ui,
             scene: Scene::new(1, 1, crate::color::Color::BLACK),
+            image_cache: Arc::new(Mutex::new(HashMap::new())),
         };
         session.rebuild();
         session
@@ -61,9 +74,39 @@ impl Session {
 
     pub fn rebuild(&mut self) {
         self.scene = match self.kind {
-            SceneKind::Window => window_scene(&self.style, &self.ui),
-            SceneKind::Controls => controls_scene(&self.style, &self.ui),
+            SceneKind::Window => window_scene_with_cache(&self.style, &self.ui, Arc::clone(&self.image_cache)),
+            SceneKind::Controls => controls_scene_with_cache(&self.style, &self.ui, Arc::clone(&self.image_cache)),
+            SceneKind::Taskbar => taskbar_scene_with_cache(&self.style, &self.ui, Arc::clone(&self.image_cache)),
+            SceneKind::Explorer => explorer_scene_with_cache(&self.style, &self.ui, Arc::clone(&self.image_cache)),
         };
+    }
+
+    /// Renders an independent window instance (for multi-window desktop simulation)
+    /// using the current frame style, preset, and shared image cache without
+    /// mutating the primary interactive session state.
+    pub fn render_detached(
+        &self,
+        kind: SceneKind,
+        width: Option<i32>,
+        height: Option<i32>,
+        active: bool,
+        maximized: bool,
+    ) -> Scene {
+        let mut ui = UiState::demo_defaults();
+        ui.set_transparent_bg(true);
+        ui.set_frame(self.ui.frame_style());
+        ui.set_modern_preset(self.ui.modern_preset());
+        ui.set_window_active(active);
+        ui.set_window_maximized(maximized);
+        if let (Some(w), Some(h)) = (width, height) {
+            ui.set_window_size(Some((w.clamp(320, 2400), h.clamp(220, 1600))));
+        }
+        match kind {
+            SceneKind::Window => window_scene_with_cache(&self.style, &ui, Arc::clone(&self.image_cache)),
+            SceneKind::Controls => controls_scene_with_cache(&self.style, &ui, Arc::clone(&self.image_cache)),
+            SceneKind::Taskbar => taskbar_scene_with_cache(&self.style, &ui, Arc::clone(&self.image_cache)),
+            SceneKind::Explorer => explorer_scene_with_cache(&self.style, &ui, Arc::clone(&self.image_cache)),
+        }
     }
 
     pub fn scene(&self) -> &Scene {
@@ -75,6 +118,7 @@ impl Session {
     pub fn reload(&mut self) -> Result<(), String> {
         let style = VisualStyle::from_file(&self.path).map_err(|e| e.to_string())?;
         self.style = style;
+        self.image_cache.lock().unwrap().clear();
         self.rebuild();
         Ok(())
     }
@@ -104,12 +148,14 @@ impl Session {
         let preview = web::preview_json(&self.scene).unwrap_or_else(|e| format!("{{\"error\":{}}}", web::json_str(&e)));
         let inspect = self.inspect_json().unwrap_or_else(|| "null".to_string());
         format!(
-            "{{\"preview\":{},\"inspect\":{},\"scene\":{},\"frame\":{},\"preset\":{},\"metrics\":{},\"widget\":{}}}",
+            "{{\"preview\":{},\"inspect\":{},\"scene\":{},\"frame\":{},\"preset\":{},\"windowActive\":{},\"windowMaximized\":{},\"metrics\":{},\"widget\":{}}}",
             preview,
             inspect,
             web::json_str(self.kind.as_str()),
             web::json_str(self.ui.frame_style().as_str()),
             web::json_str(self.ui.modern_preset().as_str()),
+            self.ui.window_active(),
+            self.ui.window_maximized(),
             web::json_str(
                 &crate::render::frame::metrics(&self.style, self.ui.modern_preset()).label
             ),
@@ -235,6 +281,32 @@ impl Session {
             "preset" => {
                 let preset = crate::render::frame::ModernPreset::from_name(value.unwrap_or("auto"));
                 self.ui.set_modern_preset(preset)
+            }
+            "active" => {
+                let active = matches!(value.unwrap_or("true"), "true" | "1" | "active");
+                self.ui.set_window_active(active)
+            }
+            "maximized" => {
+                let max = matches!(value.unwrap_or("false"), "true" | "1");
+                self.ui.set_window_maximized(max)
+            }
+            "resize" => {
+                let val = value.unwrap_or("");
+                if val.is_empty() || val == "auto" {
+                    self.ui.set_window_size(None)
+                } else if let Some((ws, hs)) = val.split_once('x') {
+                    if let (Ok(w), Ok(h)) = (ws.parse::<i32>(), hs.parse::<i32>()) {
+                        self.ui.set_window_size(Some((w.clamp(320, 2400), h.clamp(220, 1600))))
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            "transparent" => {
+                let tr = matches!(value.unwrap_or("true"), "true" | "1");
+                self.ui.set_transparent_bg(tr)
             }
             _ => false,
         };
