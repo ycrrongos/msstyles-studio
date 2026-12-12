@@ -593,10 +593,21 @@ fn serve(port: u16, initial: Option<PathBuf>) -> Result<(), String> {
 
     let state: Arc<Mutex<Option<LoadedStyle>>> = Arc::new(Mutex::new(None));
 
-    if let Some(path) = initial {
+    let effective_initial = initial.or_else(|| {
+        let dir = std::env::var("STUDIO_FIXTURES").unwrap_or_else(|_| "fixtures".to_string());
+        let candidates = [
+            PathBuf::from(&dir).join("aero-win10.msstyles"),
+            PathBuf::from(&dir).join("aero-win11.msstyles"),
+            PathBuf::from("themes/NekohaShizuku/NekohaShizuku.msstyles"),
+            PathBuf::from(r"C:\Windows\Resources\Themes\aero\aero.msstyles"),
+        ];
+        candidates.into_iter().find(|p| p.exists())
+    });
+
+    if let Some(path) = effective_initial {
         let style = VisualStyle::from_file(&path).map_err(|e| e.to_string())?;
         println!(
-            "已载入 {}（{}，{} 类 / {} 属性）",
+            "已默认载入 {}（{}，{} 类 / {} 属性）",
             path.display(),
             style.platform,
             style.stats.classes,
@@ -716,6 +727,51 @@ fn handle_http(
             json.insert_str(1, &format!("\"changed\":{changed},"));
             respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
+        "/api/summary" => {
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let json = studio_core::web::summary_json(&loaded.session.path, &loaded.session.style);
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
+        "/api/element_preview" => {
+            let class = query_get(query, "class").unwrap_or_default();
+            let part: i32 = query_get(query, "part").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let state_id: i32 = query_get(query, "stateId").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let json = studio_core::web::element_preview_json(&loaded.session.style, &class, part, state_id);
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
+        "/api/render_window" => {
+            let scene_name = query_get(query, "scene").unwrap_or_else(|| "controls".to_string());
+            let w: Option<i32> = query_get(query, "w").and_then(|v| v.parse().ok());
+            let h: Option<i32> = query_get(query, "h").and_then(|v| v.parse().ok());
+            let active = query_get(query, "active").map(|v| matches!(v.as_str(), "true" | "1")).unwrap_or(true);
+            let maximized = query_get(query, "maximized").map(|v| matches!(v.as_str(), "true" | "1")).unwrap_or(false);
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let kind = studio_core::SceneKind::from_name(&scene_name);
+            let sc = loaded.session.render_detached(kind, w, h, active, maximized);
+            match studio_core::web::preview_json(&sc) {
+                Ok(json) => respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes()),
+                Err(e) => respond(&mut stream, 500, "text/plain; charset=utf-8", e.as_bytes()),
+            }
+        }
         "/api/shell_assets" => {
             let guard = match state.lock() {
                 Ok(g) => g,
@@ -724,7 +780,7 @@ fn handle_http(
             let Some(loaded) = guard.as_ref() else {
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
-            let json = studio_core::web::shell_assets_json(&loaded.session.style);
+            let json = studio_core::web::shell_assets_json(&loaded.session.style, Some(&loaded.session.path));
             respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
         "/api/props" => {
@@ -754,15 +810,19 @@ fn handle_http(
             let Some(loaded) = guard.as_ref() else {
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
-            let images = studio_core::images::list_images(&loaded.session.style);
+            let images = studio_core::images::list_all_images(&loaded.session.style);
             let mut json = String::from("{\"images\":[");
             for (i, meta) in images.iter().enumerate() {
                 if i > 0 {
                     json.push(',');
                 }
                 json.push_str(&format!(
-                    "{{\"id\":{},\"width\":{},\"height\":{},\"bytes\":{}}}",
-                    meta.id, meta.width, meta.height, meta.bytes
+                    "{{\"id\":{},\"kind\":{},\"width\":{},\"height\":{},\"bytes\":{}}}",
+                    meta.id,
+                    studio_core::web::json_str(meta.kind),
+                    meta.width,
+                    meta.height,
+                    meta.bytes
                 ));
             }
             json.push_str("]}");
@@ -770,6 +830,9 @@ fn handle_http(
         }
         "/api/image" => {
             let id: i32 = query_get(query, "id").and_then(|v| v.parse().ok()).unwrap_or(-1);
+            let kind = query_get(query, "kind").unwrap_or_else(|| "IMAGE".to_string());
+            let is_stream = kind.eq_ignore_ascii_case("STREAM");
+            let kind_norm = if is_stream { "STREAM" } else { "IMAGE" };
             let guard = match state.lock() {
                 Ok(g) => g,
                 Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
@@ -777,7 +840,12 @@ fn handle_http(
             let Some(loaded) = guard.as_ref() else {
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
-            let Some(png) = studio_core::images::image_png(&loaded.session.style, id) else {
+            let png = if is_stream {
+                studio_core::images::stream_png(&loaded.session.style, id)
+            } else {
+                studio_core::images::image_png(&loaded.session.style, id)
+            };
+            let Some(png) = png else {
                 return respond(&mut stream, 404, "text/plain; charset=utf-8", "没有这张图片".as_bytes());
             };
             let (width, height) = match studio_core::render::decode_png(&png) {
@@ -786,12 +854,15 @@ fn handle_http(
                     return respond(&mut stream, 500, "text/plain; charset=utf-8", error.to_string().as_bytes())
                 }
             };
+            let usage = studio_core::images::image_usage_json(&loaded.session.style, id, kind_norm);
             let json = format!(
-                "{{\"id\":{},\"width\":{},\"height\":{},\"png\":\"data:image/png;base64,{}\"}}",
+                "{{\"id\":{},\"kind\":{},\"width\":{},\"height\":{},\"png\":\"data:image/png;base64,{}\",\"usage\":{}}}",
                 id,
+                studio_core::web::json_str(kind_norm),
                 width,
                 height,
-                studio_core::web::base64(&png)
+                studio_core::web::base64(&png),
+                usage
             );
             respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
@@ -800,6 +871,8 @@ fn handle_http(
             let Some(id) = json_number(&text, "id") else {
                 return respond(&mut stream, 400, "text/plain; charset=utf-8", "missing id".as_bytes());
             };
+            let kind = json_string(&text, "kind").unwrap_or_else(|| "IMAGE".to_string());
+            let is_stream = kind.eq_ignore_ascii_case("STREAM");
             let Some(data_url) = json_string(&text, "png") else {
                 return respond(&mut stream, 400, "text/plain; charset=utf-8", "missing png".as_bytes());
             };
@@ -816,8 +889,14 @@ fn handle_http(
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
             let path = std::path::PathBuf::from(&loaded.session.path);
-            let lang = studio_core::images::image_language(&loaded.session.style, id);
-            if let Err(error) = studio_core::images::save_image(&path, id, &bytes, lang) {
+            let save_res = if is_stream {
+                let lang = studio_core::images::stream_language(&loaded.session.style, id);
+                studio_core::images::save_stream(&path, id, &bytes, lang)
+            } else {
+                let lang = studio_core::images::image_language(&loaded.session.style, id);
+                studio_core::images::save_image(&path, id, &bytes, lang)
+            };
+            if let Err(error) = save_res {
                 return respond(&mut stream, 500, "text/plain; charset=utf-8", error.as_bytes());
             }
             if let Err(error) = loaded.session.reload() {
