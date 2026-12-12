@@ -84,6 +84,10 @@
     cbDirty: new Map(),
     pickMode: false,
     zoom: "fit",
+    windowActive: true,
+    dragX: 0,
+    dragY: 0,
+    previewScale: 1,
     images: [],
     assetKind: "ALL",
     selectedClass: null,
@@ -193,6 +197,7 @@
       state.images = imgs.images || [];
       $("#asset-count").textContent = String(state.images.length);
       renderAssetList();
+      if (window.StudioBridge && window.StudioBridge.onThemeOpen) window.StudioBridge.onThemeOpen(clean, fileName, summary);
       toast(`已加载主题：${fileName}`, "ok");
     } catch (e) {
       toast(`打开主题失败：${e.message}`, "error");
@@ -377,6 +382,13 @@
         renderInspector();
       }
     }
+    if (typeof data.windowActive === "boolean") {
+      state.windowActive = data.windowActive;
+      $$("[data-win-active]").forEach((b) => b.classList.toggle("active", (b.dataset.winActive === "true") === data.windowActive));
+    }
+    if (window.StudioBridge && window.StudioBridge.onPreviewPayload) {
+      window.StudioBridge.onPreviewPayload(data);
+    }
   }
 
   function renderTextLayer(texts) {
@@ -410,7 +422,9 @@
     } else {
       scale = Number(state.zoom) || 1;
     }
-    wrap.style.transform = `scale(${scale})`;
+    state.previewScale = scale;
+    wrap.style.transform = `translate(${state.dragX}px, ${state.dragY}px) scale(${scale})`;
+    if (window.StudioBridge && window.StudioBridge.onZoom) window.StudioBridge.onZoom(scale);
   }
   window.addEventListener("resize", applyPreviewZoom);
 
@@ -461,6 +475,12 @@
   previewCanvas.addEventListener("mouseleave", () => sendUi({ event: "leave" }));
   previewCanvas.addEventListener("mousedown", async (e) => {
     const { x, y } = canvasCoords(e);
+    if (!state.pickMode && window.StudioBridge && window.StudioBridge.tryStartDrag && window.StudioBridge.tryStartDrag(e, x, y)) {
+      return;
+    }
+    if (!state.windowActive) {
+      sendUi({ event: "active", value: "true" });
+    }
     if (state.pickMode) {
       await sendUi({ event: "move", x, y });
       await sendUi({ event: "key", key: "e" });
@@ -647,18 +667,26 @@
       } else if (p.type === "image" || p.type === "stream") {
         const resId = Number(curVal) || 0;
         const kind = p.type === "stream" ? "STREAM" : "IMAGE";
+        const exists = state.images.some((it) => it.id === resId && it.kind === kind);
         const num = document.createElement("input");
         num.className = "input xs num";
         num.type = "number";
         num.value = resId;
         num.addEventListener("change", () => markDirty(Number(num.value) || 0));
         const btn = document.createElement("button");
-        btn.className = "btn xs primary";
-        btn.textContent = `在图像工坊编辑 #${resId}`;
-        btn.addEventListener("click", () => {
-          setMode("studio");
-          loadStudioAsset(resId, kind);
-        });
+        if (exists) {
+          btn.className = "btn xs primary";
+          btn.textContent = `在图像工坊编辑 #${resId}`;
+          btn.addEventListener("click", () => {
+            setMode("studio");
+            loadStudioAsset(resId, kind);
+          });
+        } else {
+          btn.className = "btn xs";
+          btn.disabled = true;
+          btn.title = "此属性引用的高 DPI / 占位资源 ID 未打包在当前 .msstyles 文件中";
+          btn.textContent = `未包含资源 #${resId}`;
+        }
         editor.append(num, btn);
       } else {
         const span = document.createElement("span");
@@ -1521,6 +1549,605 @@
     };
     return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255];
   }
+
+
+  // ---------- Mode 4: Start Menu & Taskbar Studio (StartIsBack++ / StartAllBack) ----------
+  const SHELL_PRESETS = {
+    nekoha: {
+      tbBg: "#b6e3fc", tbBorder: "#80ccf8", tbAlpha: 94,
+      btnActive: "#ffffff", btnHover: "#eaf6fe", btnAccent: "#38a4e8", tbText: "#1e3a52", btnRadius: 6,
+      smLeft: "#ffffff", smLText: "#243c52", smRight: "#d9f0fe", smRText: "#1e3a52",
+      smBorder: "#80ccf8", smHover: "#e4f3fd", smSearch: "#edf7fe", smPower: "#f288a8", smRadius: 10,
+      orbBg: "#38a4e8", orbHover: "#f288a8",
+    },
+    win11light: {
+      tbBg: "#eef4fb", tbBorder: "#d5e0ec", tbAlpha: 88,
+      btnActive: "#ffffff", btnHover: "#f7faff", btnAccent: "#0067c0", tbText: "#1b1b1b", btnRadius: 6,
+      smLeft: "#f9fbfd", smLText: "#1b1b1b", smRight: "#eef3f9", smRText: "#1b1b1b",
+      smBorder: "#d2dce8", smHover: "#e6eef8", smSearch: "#ffffff", smPower: "#0067c0", smRadius: 10,
+      orbBg: "#0078d4", orbHover: "#1890f0",
+    },
+    win11dark: {
+      tbBg: "#1c222b", tbBorder: "#323c4a", tbAlpha: 90,
+      btnActive: "#2e3746", btnHover: "#262e3b", btnAccent: "#60cdff", tbText: "#f2f5fa", btnRadius: 6,
+      smLeft: "#202630", smLText: "#f0f4fa", smRight: "#171c24", smRText: "#dce4f0",
+      smBorder: "#384354", smHover: "#2c3545", smSearch: "#141820", smPower: "#e05a7a", smRadius: 10,
+      orbBg: "#4cc2ff", orbHover: "#76d4ff",
+    },
+    win7aero: {
+      tbBg: "#2e6ca8", tbBorder: "#7ec4f8", tbAlpha: 78,
+      btnActive: "#5da6e8", btnHover: "#488fd0", btnAccent: "#9ee2ff", tbText: "#ffffff", btnRadius: 4,
+      smLeft: "#ffffff", smLText: "#1c1c1c", smRight: "#2c5f94", smRText: "#ffffff",
+      smBorder: "#7bc0f6", smHover: "#dceeff", smSearch: "#eaf4fc", smPower: "#3c7ec0", smRadius: 8,
+      orbBg: "#1e88e5", orbHover: "#42a5f5",
+    },
+  };
+
+  const shellState = { ...SHELL_PRESETS.nekoha, orbSize: 54, orbCircle: true, orbImg: null };
+
+  function readShellInputs() {
+    if (!$("#sh-tb-bg")) return;
+    shellState.tbBg = $("#sh-tb-bg").value;
+    shellState.tbBorder = $("#sh-tb-border").value;
+    shellState.tbAlpha = Number($("#sh-tb-alpha").value);
+    shellState.btnActive = $("#sh-btn-active").value;
+    shellState.btnHover = $("#sh-btn-hover").value;
+    shellState.btnAccent = $("#sh-btn-accent").value;
+    shellState.tbText = $("#sh-tb-text").value;
+    shellState.btnRadius = Number($("#sh-btn-radius").value);
+    shellState.smLeft = $("#sh-sm-left").value;
+    shellState.smLText = $("#sh-sm-ltext").value;
+    shellState.smRight = $("#sh-sm-right").value;
+    shellState.smRText = $("#sh-sm-rtext").value;
+    shellState.smBorder = $("#sh-sm-border").value;
+    shellState.smHover = $("#sh-sm-hover").value;
+    shellState.smSearch = $("#sh-sm-search").value;
+    shellState.smPower = $("#sh-sm-power").value;
+    shellState.smRadius = Number($("#sh-sm-radius").value);
+    shellState.orbBg = $("#sh-orb-bg").value;
+    shellState.orbHover = $("#sh-orb-hover").value;
+    shellState.orbSize = Number($("#sh-orb-size").value);
+    shellState.orbCircle = $("#sh-orb-circle").checked;
+
+    $("#sh-tb-alpha-v").textContent = `${shellState.tbAlpha}%`;
+    $("#sh-btn-radius-v").textContent = `${shellState.btnRadius}px`;
+    $("#sh-sm-radius-v").textContent = `${shellState.smRadius}px`;
+    $("#sh-orb-size-lbl").textContent = `${shellState.orbSize}×${shellState.orbSize * 3}`;
+  }
+
+  function writeShellInputs(preset) {
+    Object.assign(shellState, preset);
+    if (!$("#sh-tb-bg")) return;
+    $("#sh-tb-bg").value = shellState.tbBg;
+    $("#sh-tb-border").value = shellState.tbBorder;
+    $("#sh-tb-alpha").value = shellState.tbAlpha;
+    $("#sh-btn-active").value = shellState.btnActive;
+    $("#sh-btn-hover").value = shellState.btnHover;
+    $("#sh-btn-accent").value = shellState.btnAccent;
+    $("#sh-tb-text").value = shellState.tbText;
+    $("#sh-btn-radius").value = shellState.btnRadius;
+    $("#sh-sm-left").value = shellState.smLeft;
+    $("#sh-sm-ltext").value = shellState.smLText;
+    $("#sh-sm-right").value = shellState.smRight;
+    $("#sh-sm-rtext").value = shellState.smRText;
+    $("#sh-sm-border").value = shellState.smBorder;
+    $("#sh-sm-hover").value = shellState.smHover;
+    $("#sh-sm-search").value = shellState.smSearch;
+    $("#sh-sm-power").value = shellState.smPower;
+    $("#sh-sm-radius").value = shellState.smRadius;
+    $("#sh-orb-bg").value = shellState.orbBg;
+    $("#sh-orb-hover").value = shellState.orbHover;
+    readShellInputs();
+    renderShellStudio();
+  }
+
+  function rgbaStr(hex, alpha01) {
+    const [r, g, b] = hexToRgb(hex);
+    return `rgba(${r},${g},${b},${alpha01.toFixed(3)})`;
+  }
+
+  function rrPath(ctx, x, y, w, h, r) {
+    const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+
+  function drawSingleOrb(ctx, x, y, size, stateIdx) {
+    ctx.save();
+    const cx = x + size / 2;
+    const cy = y + size / 2;
+    const scale = stateIdx === 2 ? 0.90 : stateIdx === 1 ? 1.04 : 1.0;
+    const r = (size / 2 - 3) * scale;
+    const bgHex = stateIdx === 0 ? shellState.orbBg : shellState.orbHover;
+
+    if (stateIdx === 1) {
+      ctx.fillStyle = rgbaStr(shellState.orbHover, 0.28);
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.min(size / 2 - 1, r + 3), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (shellState.orbImg) {
+      ctx.save();
+      if (shellState.orbCircle) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.clip();
+      }
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      const iw = shellState.orbImg.naturalWidth || shellState.orbImg.width;
+      const ih = shellState.orbImg.naturalHeight || shellState.orbImg.height;
+      const s = Math.max((r * 2) / iw, (r * 2) / ih);
+      ctx.drawImage(shellState.orbImg, cx - (iw * s) / 2, cy - (ih * s) / 2, iw * s, ih * s);
+      ctx.restore();
+      if (shellState.orbCircle) {
+        ctx.strokeStyle = stateIdx === 1 ? "#ffffff" : rgbaStr("#ffffff", 0.65);
+        ctx.lineWidth = Math.max(1.2, size * 0.04);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = bgHex;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      // Minimal flat 4-pane window glyph inside orb
+      const g = r * 0.48;
+      const gap = Math.max(1.5, r * 0.09);
+      const cell = (g * 2 - gap) / 2;
+      ctx.fillStyle = "#ffffff";
+      rrPath(ctx, cx - g, cy - g, cell, cell, 1.5); ctx.fill();
+      rrPath(ctx, cx + gap / 2, cy - g, cell, cell, 1.5); ctx.fill();
+      rrPath(ctx, cx - g, cy + gap / 2, cell, cell, 1.5); ctx.fill();
+      rrPath(ctx, cx + gap / 2, cy + gap / 2, cell, cell, 1.5); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function renderOrbStripCanvas(size) {
+    const c = document.createElement("canvas");
+    c.width = size;
+    c.height = size * 3;
+    const ctx = c.getContext("2d");
+    drawSingleOrb(ctx, 0, 0, size, 0);
+    drawSingleOrb(ctx, 0, size, size, 1);
+    drawSingleOrb(ctx, 0, size * 2, size, 2);
+    return c;
+  }
+
+  function renderShellStudio() {
+    const cv = $("#sh-preview");
+    if (!cv) return;
+    const ctx = cv.getContext("2d");
+    const W = cv.width, H = cv.height;
+
+    // Desktop wallpaper gradient
+    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+    bgGrad.addColorStop(0, "#24374c");
+    bgGrad.addColorStop(0.55, "#1b2838");
+    bgGrad.addColorStop(1, "#141d28");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Decorative soft circles on wallpaper
+    ctx.fillStyle = "rgba(124,199,248,0.08)";
+    ctx.beginPath(); ctx.arc(580, 140, 140, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(242,136,168,0.07)";
+    ctx.beginPath(); ctx.arc(640, 290, 100, 0, Math.PI * 2); ctx.fill();
+
+    // Start Menu
+    const tbH = 44;
+    const menuX = 16, menuW = 376, menuH = 396;
+    const menuY = H - tbH - menuH - 6;
+    const leftW = 228, rightW = menuW - leftW;
+    const smR = shellState.smRadius;
+
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,0.38)";
+    ctx.shadowBlur = 20;
+    ctx.shadowOffsetY = 6;
+    rrPath(ctx, menuX, menuY, menuW, menuH, smR);
+    ctx.fillStyle = shellState.smLeft;
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    rrPath(ctx, menuX, menuY, menuW, menuH, smR);
+    ctx.clip();
+
+    // Left column (Program List + More + Search)
+    ctx.fillStyle = shellState.smLeft;
+    ctx.fillRect(menuX, menuY, leftW, menuH - 46);
+    ctx.fillStyle = shellState.smSearch;
+    ctx.fillRect(menuX, menuY + menuH - 46, leftW, 46);
+
+    const apps = [
+      ["文件资源管理器", "#5bbdf2"],
+      ["msstyles Studio", "#38a4e8"],
+      ["Edge 浏览器", "#f288a8"],
+      ["系统设置", "#7cc7f8"],
+      ["记事本", "#f6cc6a"],
+      ["终端", "#4b6b8a"],
+    ];
+    ctx.font = "12.5px 'Segoe UI', 'Microsoft YaHei UI', sans-serif";
+    apps.forEach(([name, col], idx) => {
+      const ay = menuY + 12 + idx * 44;
+      if (idx === 1) {
+        rrPath(ctx, menuX + 10, ay, leftW - 20, 36, 6);
+        ctx.fillStyle = shellState.smHover;
+        ctx.fill();
+      }
+      rrPath(ctx, menuX + 18, ay + 6, 24, 24, 6);
+      ctx.fillStyle = col;
+      ctx.fill();
+      ctx.fillStyle = shellState.smLText;
+      ctx.fillText(name, menuX + 52, ay + 22);
+    });
+
+    // Separator + All Programs
+    ctx.fillStyle = rgbaStr(shellState.smBorder, 0.45);
+    ctx.fillRect(menuX + 14, menuY + menuH - 82, leftW - 28, 1);
+    ctx.fillStyle = shellState.smLText;
+    ctx.fillText("▸  所有程序", menuX + 20, menuY + menuH - 59);
+
+    // Search input pill
+    rrPath(ctx, menuX + 12, menuY + menuH - 36, leftW - 24, 26, 6);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.strokeStyle = shellState.smBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#7a8da0";
+    ctx.font = "11.5px 'Segoe UI', 'Microsoft YaHei UI', sans-serif";
+    ctx.fillText("搜索程序和文件...", menuX + 22, menuY + menuH - 19);
+
+    // Right column (Place List + Avatar + Shut down)
+    ctx.fillStyle = shellState.smRight;
+    ctx.fillRect(menuX + leftW, menuY, rightW, menuH);
+
+    // User avatar circle
+    const avX = menuX + leftW + rightW / 2;
+    const avY = menuY + 42;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.arc(avX, avY, 24, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = shellState.smBorder;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = shellState.orbBg;
+    ctx.beginPath(); ctx.arc(avX, avY, 18, 0, Math.PI * 2); ctx.fill();
+
+    const places = ["用户文档", "图片", "音乐", "此电脑", "控制面板", "默认程序", "设置"];
+    ctx.font = "12px 'Segoe UI', 'Microsoft YaHei UI', sans-serif";
+    places.forEach((p, idx) => {
+      const py = menuY + 84 + idx * 34;
+      if (idx === 0) {
+        rrPath(ctx, menuX + leftW + 10, py - 15, rightW - 20, 26, 5);
+        ctx.fillStyle = rgbaStr("#ffffff", 0.45);
+        ctx.fill();
+      }
+      ctx.fillStyle = shellState.smRText;
+      ctx.fillText(p, menuX + leftW + 18, py + 2);
+    });
+
+    // Shut down split button
+    rrPath(ctx, menuX + leftW + 14, menuY + menuH - 36, rightW - 46, 26, 5);
+    ctx.fillStyle = shellState.smPower;
+    ctx.fill();
+    rrPath(ctx, menuX + menuW - 30, menuY + menuH - 36, 18, 26, 5);
+    ctx.fillStyle = rgbaStr(shellState.smPower, 0.85);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "11.5px 'Segoe UI', 'Microsoft YaHei UI', sans-serif";
+    ctx.fillText("关机", menuX + leftW + 46, menuY + menuH - 19);
+    ctx.fillText("▸", menuX + menuW - 24, menuY + menuH - 19);
+
+    ctx.restore();
+
+    // Outer Start Menu border
+    rrPath(ctx, menuX + 0.5, menuY + 0.5, menuW - 1, menuH - 1, smR);
+    ctx.strokeStyle = shellState.smBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Taskbar
+    const tbY = H - tbH;
+    ctx.fillStyle = rgbaStr(shellState.tbBg, shellState.tbAlpha / 100);
+    ctx.fillRect(0, tbY, W, tbH);
+    ctx.fillStyle = shellState.tbBorder;
+    ctx.fillRect(0, tbY, W, 1);
+
+    // Start Orb
+    drawSingleOrb(ctx, 8, tbY + 4, 36, 0);
+
+    // Task buttons
+    const tasks = [
+      { name: "资源管理器", active: true, hover: false, col: "#5bbdf2" },
+      { name: "msstyles Studio", active: false, hover: true, col: "#38a4e8" },
+      { name: "浏览器", active: false, hover: false, col: "#f288a8" },
+    ];
+    let tx = 54;
+    ctx.font = "12px 'Segoe UI', 'Microsoft YaHei UI', sans-serif";
+    tasks.forEach((t) => {
+      const bw = 132, bh = 34, by = tbY + 5;
+      if (t.active || t.hover) {
+        rrPath(ctx, tx, by, bw, bh, shellState.btnRadius);
+        ctx.fillStyle = t.active ? shellState.btnActive : shellState.btnHover;
+        ctx.fill();
+      }
+      if (t.active) {
+        rrPath(ctx, tx + 18, by + bh - 3, bw - 36, 3, 2);
+        ctx.fillStyle = shellState.btnAccent;
+        ctx.fill();
+      }
+      rrPath(ctx, tx + 9, by + 9, 16, 16, 4);
+      ctx.fillStyle = t.col;
+      ctx.fill();
+      ctx.fillStyle = shellState.tbText;
+      ctx.fillText(t.name, tx + 32, by + 21);
+      tx += bw + 6;
+    });
+
+    // System tray & clock & Show Desktop
+    ctx.fillStyle = shellState.tbText;
+    ctx.font = "600 11.5px 'Segoe UI', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("21:59", W - 52, tbY + 19);
+    ctx.font = "10.5px 'Segoe UI', sans-serif";
+    ctx.fillText("2026/12/11", W - 52, tbY + 34);
+    ctx.textAlign = "left";
+
+    // Show Desktop strip
+    ctx.fillStyle = rgbaStr(shellState.tbBorder, 0.7);
+    ctx.fillRect(W - 12, tbY + 1, 1, tbH - 1);
+
+    // Update 3-state Orb Preview
+    const orbPrev = $("#sh-orb-preview");
+    if (orbPrev) {
+      const octx = orbPrev.getContext("2d");
+      octx.clearRect(0, 0, orbPrev.width, orbPrev.height);
+      drawSingleOrb(octx, 8, 6, 52, 0);
+      drawSingleOrb(octx, 70, 6, 52, 1);
+      drawSingleOrb(octx, 132, 6, 52, 2);
+    }
+  }
+
+  function canvasToBase64Png(canvas) {
+    return canvas.toDataURL("image/png").split(",")[1];
+  }
+
+  function makeFlatCanvas(w, h, fillHex, alpha01, borderHex, radius, topOnlyBorder) {
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const ctx = c.getContext("2d");
+    if (radius > 0) {
+      rrPath(ctx, 0, 0, w, h, radius);
+      ctx.fillStyle = rgbaStr(fillHex, alpha01);
+      ctx.fill();
+      if (borderHex) {
+        rrPath(ctx, 0.5, 0.5, w - 1, h - 1, radius);
+        ctx.strokeStyle = borderHex;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = rgbaStr(fillHex, alpha01);
+      ctx.fillRect(0, 0, w, h);
+      if (borderHex) {
+        ctx.fillStyle = borderHex;
+        if (topOnlyBorder) ctx.fillRect(0, 0, w, 1);
+        else ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+      }
+    }
+    return c;
+  }
+
+  function makeTaskItem10States() {
+    const w = 60, fh = 40, c = document.createElement("canvas");
+    c.width = w; c.height = fh * 10;
+    const ctx = c.getContext("2d");
+    const r = Math.min(shellState.btnRadius, 10);
+    for (let i = 0; i < 10; i++) {
+      const y = i * fh;
+      const isHover = i === 1 || i === 4 || i === 7;
+      const isPress = i === 2 || i === 5 || i === 8;
+      const isOpen = i >= 3 && i <= 5;
+      const isActive = i >= 6 && i <= 8;
+      const isFlash = i === 9;
+      if (i === 0) continue; // State 1 normal pinned = transparent
+      rrPath(ctx, 2, y + 3, w - 4, fh - 6, r);
+      if (isFlash) ctx.fillStyle = rgbaStr(shellState.smPower, 0.85);
+      else if (isActive) ctx.fillStyle = rgbaStr(shellState.btnActive, isPress ? 0.82 : 0.96);
+      else if (isHover || isPress) ctx.fillStyle = rgbaStr(shellState.btnHover, isPress ? 0.72 : 0.88);
+      else if (isOpen) ctx.fillStyle = rgbaStr(shellState.btnHover, 0.48);
+      ctx.fill();
+      if (isActive || isOpen) {
+        const barW = isActive ? 24 : 12;
+        rrPath(ctx, (w - barW) / 2, y + fh - 6, barW, 3, 1.5);
+        ctx.fillStyle = shellState.btnAccent;
+        ctx.fill();
+      }
+    }
+    return c;
+  }
+
+  async function applyShellStyleToTheme() {
+    if (!state.path) {
+      toast("请先打开一个 .msstyles 主题文件", "error");
+      return;
+    }
+    readShellInputs();
+    const existingIds = new Set(state.images.filter((i) => i.kind === "IMAGE").map((i) => i.id));
+    const alpha = shellState.tbAlpha / 100;
+    const jobs = [];
+
+    const queueImg = (id, canvas) => {
+      if (existingIds.has(id)) jobs.push({ id, png: canvasToBase64Png(canvas) });
+    };
+
+    // Taskbar backgrounds (horizontal & vertical)
+    queueImg(788, makeFlatCanvas(180, 36, shellState.tbBg, alpha, shellState.tbBorder, 0, true));
+    queueImg(794, makeFlatCanvas(1, 30, shellState.tbBg, alpha, shellState.tbBorder, 0, true));
+    queueImg(789, makeFlatCanvas(30, 1, shellState.tbBg, alpha, null, 0, false));
+    queueImg(795, makeFlatCanvas(30, 1, shellState.tbBg, alpha, null, 0, false));
+
+    // Taskbar buttons (10-state vertical strip)
+    queueImg(956, makeTaskItem10States());
+
+    // Start Menu Left & Right & Search & Logoff
+    queueImg(727, makeFlatCanvas(20, 360, shellState.smLeft, 0.98, null, 0, false));
+    queueImg(765, makeFlatCanvas(20, 360, shellState.smLeft, 0.98, null, 0, false));
+    queueImg(722, makeFlatCanvas(20, 23, shellState.smLeft, 0.98, null, 0, false));
+    queueImg(764, makeFlatCanvas(20, 23, shellState.smLeft, 0.98, null, 0, false));
+    queueImg(729, makeFlatCanvas(8, 427, shellState.smRight, 0.98, null, 0, false));
+    queueImg(1084, makeFlatCanvas(8, 427, shellState.smRight, 0.98, null, 0, false));
+    queueImg(736, makeFlatCanvas(14, 20, shellState.smSearch, 0.98, null, 0, false));
+    queueImg(731, makeFlatCanvas(5, 3, shellState.smRight, 0.98, null, 0, false));
+    queueImg(732, makeFlatCanvas(72, 24, shellState.smPower, 0.92, null, 5, false));
+    queueImg(733, makeFlatCanvas(72, 24, shellState.smPower, 1.0, "#ffffff", 5, false));
+
+    // Logoff split dropdown (3 states)
+    const splitC = document.createElement("canvas");
+    splitC.width = 23; splitC.height = 90;
+    const sctx = splitC.getContext("2d");
+    [0.85, 1.0, 0.75].forEach((a, idx) => {
+      rrPath(sctx, 1, idx * 30 + 2, 21, 26, 4);
+      sctx.fillStyle = rgbaStr(shellState.smPower, a);
+      sctx.fill();
+    });
+    queueImg(742, splitC);
+
+    // TrayNotify & ShowDesktop
+    queueImg(1003, makeFlatCanvas(5, 30, shellState.tbBg, alpha, shellState.tbBorder, 0, true));
+    const sdC = document.createElement("canvas");
+    sdC.width = 17; sdC.height = 120;
+    const sdctx = sdC.getContext("2d");
+    [0.0, 0.45, 0.72].forEach((a, idx) => {
+      if (a > 0) {
+        sdctx.fillStyle = rgbaStr(shellState.btnHover, a);
+        sdctx.fillRect(1, idx * 40, 16, 40);
+      }
+      sdctx.fillStyle = shellState.tbBorder;
+      sdctx.fillRect(0, idx * 40, 1, 40);
+    });
+    queueImg(1038, sdC);
+
+    // TaskbarPearl multi-DPI icons
+    for (const [id, sz] of [[1058, 16], [1059, 20], [1060, 24], [1061, 32]]) {
+      const oc = document.createElement("canvas");
+      oc.width = sz; oc.height = sz;
+      drawSingleOrb(oc.getContext("2d"), 0, 0, sz, 0);
+      queueImg(id, oc);
+    }
+
+    toast(`正在写入 ${jobs.length} 项开始菜单与任务栏贴图...`);
+    let okCount = 0;
+    for (const job of jobs) {
+      try {
+        await apiPost("/api/image_save", { id: job.id, kind: "IMAGE", png: job.png });
+        okCount++;
+      } catch (_) {}
+    }
+
+    // Also update core text colors (TaskBand2, StartPanel, TrayNotify::Clock)
+    try {
+      await apiPost("/api/props_save", {
+        edits: [
+          { class: "TaskBand2", part: 5, state: 0, nameId: 3803, type: "color", value: shellState.tbText },
+          { class: "TrayNotify::Clock", part: 1, state: 0, nameId: 3803, type: "color", value: shellState.tbText },
+          { class: "StartPanel", part: 4, state: 0, nameId: 3803, type: "color", value: shellState.smLText },
+          { class: "StartPanel", part: 6, state: 0, nameId: 3803, type: "color", value: shellState.smRText },
+        ],
+      });
+    } catch (_) {}
+
+    toast(`已写入 ${okCount} 项开始菜单与任务栏资源！可在「实时预览 → 开始菜单与任务栏」查看效果`, "ok");
+    try {
+      const prev = await apiGet("/api/ui?event=scene&scene=taskbar");
+      applyPreviewPayload(prev, true);
+    } catch (_) {}
+  }
+
+  // Bind Shell Studio events
+  $$(".sh-preset").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      $$(".sh-preset").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const p = SHELL_PRESETS[btn.dataset.preset];
+      if (p) writeShellInputs(p);
+    });
+  });
+
+  [
+    "#sh-tb-bg", "#sh-tb-border", "#sh-tb-alpha", "#sh-btn-active", "#sh-btn-hover",
+    "#sh-btn-accent", "#sh-tb-text", "#sh-btn-radius", "#sh-sm-left", "#sh-sm-ltext",
+    "#sh-sm-right", "#sh-sm-rtext", "#sh-sm-border", "#sh-sm-hover", "#sh-sm-search",
+    "#sh-sm-power", "#sh-sm-radius", "#sh-orb-bg", "#sh-orb-hover", "#sh-orb-size", "#sh-orb-circle",
+  ].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.addEventListener("input", () => { readShellInputs(); renderShellStudio(); });
+  });
+
+  if ($("#sh-orb-file")) {
+    $("#sh-orb-file").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => { shellState.orbImg = img; renderShellStudio(); };
+      img.src = URL.createObjectURL(file);
+    });
+  }
+  if ($("#sh-orb-clear")) {
+    $("#sh-orb-clear").addEventListener("click", () => {
+      shellState.orbImg = null;
+      if ($("#sh-orb-file")) $("#sh-orb-file").value = "";
+      renderShellStudio();
+    });
+  }
+  if ($("#sh-export-orb")) {
+    $("#sh-export-orb").addEventListener("click", () => {
+      readShellInputs();
+      const strip = renderOrbStripCanvas(shellState.orbSize);
+      const a = document.createElement("a");
+      a.download = `StartOrb_${shellState.orbSize}x${shellState.orbSize * 3}.png`;
+      a.href = strip.toDataURL("image/png");
+      a.click();
+      toast(`已导出 ${shellState.orbSize}×${shellState.orbSize * 3} 三态 Start Orb PNG`, "ok");
+    });
+  }
+  if ($("#sh-apply")) {
+    $("#sh-apply").addEventListener("click", applyShellStyleToTheme);
+  }
+  $$("#sh-quick-jumps [data-jump-img]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.jumpImg);
+      if (!state.path) { toast("请先打开一个 .msstyles 主题", "error"); return; }
+      switchMode("studio");
+      if (typeof openImageInStudio === "function") openImageInStudio(id, "IMAGE");
+    });
+  });
+
+  renderShellStudio();
+
+  // ---------- Extension Bridge ----------
+  window.StudioBridge = {
+    state,
+    sendUi,
+    applyPreviewZoom,
+    toast,
+    setMode,
+    canvasCoords,
+    onPreviewPayload: null,
+    onThemeOpen: null,
+    onZoom: null,
+    tryStartDrag: null,
+  };
 
   // ---------- Init ----------
   loadFs("");
