@@ -183,24 +183,32 @@ impl<'a> Ctx<'a> {
         state_id: i32,
         rect: Rect,
         widget: Option<Widget>,
-        horizontal: bool,
+        _horizontal: bool,
     ) -> bool {
         let state_id = match &widget {
             Some(widget) => self.ui.state_for(&widget.id, state_id),
             None => state_id,
         };
-        if self.scene.draw_image_tiled(
+        // Follow authentic uxtheme.dll SIZINGTYPE (0=TRUESIZE, 1=STRETCH, 2=TILE);
+        // default to 1 (STRETCH) only when omitted (as in stock Aero tracks).
+        let sizing = match self
+            .style
+            .effective_prop_map("ScrollBar", part_id, state_id)
+            .get(&crate::render::scene::ids::SIZINGTYPE)
+            .map(|p| &p.value)
+        {
+            Some(PropValue::Enum(st)) => *st,
+            _ => 1,
+        };
+        self.scene.draw_widget_override(
             self.style,
             "ScrollBar",
             part_id,
             state_id,
             rect,
-            widget.clone(),
-            horizontal,
-        ) {
-            return true;
-        }
-        self.draw_state_sizing("ScrollBar", part_id, state_id, rect, widget, 1)
+            widget,
+            Some(sizing),
+        )
     }
     /// Like [`Ctx::draw_state`] but forces `SIZINGTYPE` (1 = stretch). Used by
     /// the scrollbar, whose track/thumb parts omit the property in Aero.
@@ -270,13 +278,21 @@ impl<'a> Ctx<'a> {
         self.text(Rect::new(x, y, x + 200, y + 16), text, MUTED, 12, false, Align::Left);
     }
 
-    /// Text colour a themed part uses for its caption, falling back to dark.
+    /// Text colour a themed part uses for its caption, falling back to `sysmetrics.WINDOWTEXT`.
     fn text_color(&self, class: &str, part_id: i32, state_id: i32) -> Color {
         let map = self.style.effective_prop_map(class, part_id, state_id);
         match map.get(&crate::render::scene::ids::TEXTCOLOR).map(|p| &p.value) {
             Some(PropValue::Color(c)) => *c,
-            _ => TEXT,
+            _ => sys_color(self.style, crate::render::scene::ids::WINDOWTEXT, TEXT),
         }
+    }
+
+    fn disabled_color(&self) -> Color {
+        sys_color(self.style, crate::render::scene::ids::GRAYTEXT, DISABLED_TEXT)
+    }
+
+    fn muted_color(&self) -> Color {
+        sys_color(self.style, crate::render::scene::ids::GRAYTEXT, MUTED)
     }
 
     /// Remove any earlier text items occluded by an opaque popup/dropdown rect
@@ -303,8 +319,8 @@ fn toolbar_extra(c: &mut Ctx, ui: &UiState, x: i32, toolbar: Rect) {
         1
     };
     let widget = c.widget(id, Action::Press, "Toolbar.DROPDOWNBUTTON");
-    c.draw_state("Toolbar", 2, state, rect, widget);
-    c.glyph_fallback("Toolbar", 2, state, rect, 1);
+    let drew = c.draw_state("Toolbar", 2, state, rect, widget);
+    c.glyph_fallback("Toolbar", 2, state, rect, 1, drew);
 }
 fn atlas_size(style: &VisualStyle, part: i32) -> Option<(i32, i32)> {
     let resolved = style.effective_prop_map("DWMWindow", part, 1);
@@ -517,7 +533,16 @@ fn modern_chrome_rounded(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> R
     let cap_rect = Rect::new(inner.left, inner.top, inner.right, caption_bottom);
     c.scene.window_rect = Some(win);
     c.scene.caption_rect = Some(cap_rect);
-    c.scene.paint_atlas_nine(c.style, "DWMWindow", 46, frame_state, cap_rect, Margins::new(4, 4, 4, 1));
+    let top_m = match c
+        .style
+        .effective_prop_map("DWMWindow", 46, frame_state)
+        .get(&crate::render::scene::ids::SIZINGMARGINS)
+        .map(|p| &p.value)
+    {
+        Some(PropValue::Margins(m)) => *m,
+        _ => Margins::new(4, 4, 4, 1),
+    };
+    c.scene.paint_atlas_nine(c.style, "DWMWindow", 46, frame_state, cap_rect, top_m);
     let client = Rect::new(inner.left, caption_bottom, inner.right, inner.bottom);
     let client_bg = sys_color(c.style, crate::render::scene::ids::BTNFACE, Color::rgb(0xf0, 0xf0, 0xf0));
     c.scene.canvas.fill_rect(client, client_bg);
@@ -543,32 +568,52 @@ fn modern_chrome_rounded(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> R
 
     let max_glyph = if maximized { 27 } else { 19 };
     let max_label = if maximized { "DWMWindow.BUTTONRESTOREGLYPH96" } else { "DWMWindow.BUTTONMAXGLYPH96" };
-    let glyphs = [
-        ("cap_min", 23, "DWMWindow.BUTTONMINGLYPH96"),
-        ("cap_max", max_glyph, max_label),
-        ("cap_close", 11, "DWMWindow.BUTTONCLOSEGLYPH96"),
-    ];
-    let button_w = metrics.button_w;
+    let glyphs = if active {
+        [
+            ("cap_close", 7, 11, "DWMWindow.BUTTONCLOSEGLYPH96"),
+            ("cap_max", 3, max_glyph, max_label),
+            ("cap_min", 5, 23, "DWMWindow.BUTTONMINGLYPH96"),
+        ]
+    } else {
+        [
+            ("cap_close", 8, 11, "DWMWindow.BUTTONCLOSEGLYPH96"),
+            ("cap_max", 4, max_glyph, max_label),
+            ("cap_min", 6, 23, "DWMWindow.BUTTONMINGLYPH96"),
+        ]
+    };
     let button_h = metrics.button_h;
-    let gap = 2;
     let button_top = inner.top + (caption_h - button_h) / 2;
-    for (i, (id, glyph_part, label)) in glyphs.iter().enumerate() {
-        let right = win.right - border_w - (2 - i as i32) * (button_w + gap);
-        let rect = Rect::new(right - button_w, button_top, right, button_top + button_h);
-        let glyph_inactive = match c.style.effective_prop_map("DWMWindow", *glyph_part, 1).get(&crate::render::scene::ids::IMAGECOUNT).map(|p| &p.value) {
+    let mut cursor_right = win.right - border_w;
+    for (id, btn_part, glyph_part, label) in glyphs {
+        let bw = crate::render::frame::atlas_button_logical_size(c.style, btn_part)
+            .map(|(w, _)| w)
+            .unwrap_or(metrics.button_w);
+        let rect = Rect::new(cursor_right - bw, button_top, cursor_right, button_top + button_h);
+        cursor_right -= bw;
+        let glyph_inactive = match c.style.effective_prop_map("DWMWindow", glyph_part, 1).get(&crate::render::scene::ids::IMAGECOUNT).map(|p| &p.value) {
             Some(PropValue::Int(n)) if *n >= 5 => 5,
             Some(PropValue::Int(n)) if *n >= 4 => 4,
             _ => 1,
         };
         let state = if ui.is_pressed(id) { 3 } else if ui.is_hover(id) { 2 } else if active { 1 } else { glyph_inactive };
-        let btn_part = if active {
-            if *id == "cap_close" { 7 } else { 3 }
-        } else {
-            if *id == "cap_close" { 8 } else { 4 }
+        let btn_props = c.style.effective_prop_map("DWMWindow", btn_part, state);
+        let btn_margins = match btn_props.get(&crate::render::scene::ids::SIZINGMARGINS).map(|p| &p.value) {
+            Some(PropValue::Margins(m)) => *m,
+            _ => Margins::new(2, 2, 2, 2),
         };
-        let drew_btn = c.scene.paint_atlas_nine(c.style, "DWMWindow", btn_part, state, rect, Margins::new(2, 2, 2, 2));
+        let cm = match btn_props.get(&crate::render::scene::ids::CONTENTMARGINS).map(|p| &p.value) {
+            Some(PropValue::Margins(m)) => *m,
+            _ => Margins::default(),
+        };
+        let bg_rect = Rect::new(
+            rect.left - cm.left,
+            rect.top - cm.top,
+            rect.right + cm.right,
+            rect.bottom + cm.bottom,
+        );
+        let drew_btn = c.scene.paint_atlas_nine(c.style, "DWMWindow", btn_part, state, bg_rect, btn_margins);
         if !drew_btn && state >= 2 {
-            let bg = if *id == "cap_close" {
+            let bg = if id == "cap_close" {
                 if state == 3 { Color::rgb(0xc4, 0x2b, 0x1c) } else { Color::rgb(0xe8, 0x11, 0x23) }
             } else if state == 3 {
                 Color::rgb(0xd6, 0xd6, 0xd6)
@@ -578,7 +623,7 @@ fn modern_chrome_rounded(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> R
             c.scene.canvas.fill_round_rect(rect, 4, bg);
         }
         let widget = c.widget(id, Action::Press, label);
-        c.draw_state("DWMWindow", *glyph_part, state, rect, widget);
+        c.draw_state("DWMWindow", glyph_part, state, rect, widget);
     }
 
     client
@@ -599,16 +644,12 @@ fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rec
     //   outside `win` at their exact atlas dimensions and SIZINGMARGINS (omitted when maximized).
     //   This naturally reproduces both stock Win10 shadows and third-party themes that draw
     //   rounded corners inside TOPSHADOW/BOTTOMSHADOW without any special-case hacks.
-    let left_visible = !maximized
-        && c.scene.atlas_slice_max_alpha(c.style, "DWMWindow", 31, frame_state).unwrap_or(0) > 8;
-    let right_visible = !maximized
-        && c.scene.atlas_slice_max_alpha(c.style, "DWMWindow", 33, frame_state).unwrap_or(0) > 8;
-    let bottom_visible = !maximized
-        && c.scene.atlas_slice_max_alpha(c.style, "DWMWindow", 1, frame_state).unwrap_or(0) > 8;
-
-    let border_l = if left_visible { 1 } else { 0 };
-    let border_r = if right_visible { 1 } else { 0 };
-    let border_b = if bottom_visible { 1 } else { 0 };
+    // Authentic Win10 uDWM: non-maximized windows always reserve a 1px outer frame edge;
+    // transparent LEFTFRAME/RIGHTFRAME/BOTTOMFRAME slices naturally paint as no-ops
+    // without shifting the client area or caption buttons.
+    let border_l = if maximized { 0 } else { 1 };
+    let border_r = if maximized { 0 } else { 1 };
+    let border_b = if maximized { 0 } else { 1 };
 
     let part_sizing_margins = |part_id: i32, fallback: Margins| -> Margins {
         match c
@@ -697,32 +738,28 @@ fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rec
         top_m,
     );
 
-    // Paint 1px Win10 side & bottom frames when visible (and not maximized).
-    if bottom_visible {
-        let m = part_sizing_margins(1, Margins::new(1, 1, 0, 1));
+    // Paint 1px Win10 side & bottom frames on non-maximized windows.
+    if !maximized {
+        let m_b = part_sizing_margins(1, Margins::new(1, 1, 0, 1));
         c.paint_atlas_state(
             1,
             frame_state,
             Rect::new(win.left, win.bottom - border_b, win.right, win.bottom),
-            m,
+            m_b,
         );
-    }
-    if left_visible {
-        let m = part_sizing_margins(31, Margins::new(1, 0, 0, 0));
+        let m_l = part_sizing_margins(31, Margins::new(1, 0, 0, 0));
         c.paint_atlas_state(
             31,
             frame_state,
             Rect::new(win.left, caption_bottom, win.left + border_l, win.bottom - border_b),
-            m,
+            m_l,
         );
-    }
-    if right_visible {
-        let m = part_sizing_margins(33, Margins::new(0, 1, 1, 1));
+        let m_r = part_sizing_margins(33, Margins::new(0, 1, 1, 1));
         c.paint_atlas_state(
             33,
             frame_state,
             Rect::new(win.right - border_r, caption_bottom, win.right, win.bottom - border_b),
-            m,
+            m_r,
         );
     }
 
@@ -765,28 +802,32 @@ fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rec
     } else {
         "DWMWindow.BUTTONMAXGLYPH96"
     };
+    // Lay out caption buttons right-to-left using each button's own ATLASRECT - CONTENTMARGINS width.
     let glyphs = if active {
         [
-            ("cap_min", 5, 23, "DWMWindow.BUTTONMINGLYPH96"),
-            ("cap_max", 3, max_glyph, max_label),
             ("cap_close", 7, 11, "DWMWindow.BUTTONCLOSEGLYPH96"),
+            ("cap_max", 3, max_glyph, max_label),
+            ("cap_min", 5, 23, "DWMWindow.BUTTONMINGLYPH96"),
         ]
     } else {
         [
-            ("cap_min", 6, 23, "DWMWindow.BUTTONMINGLYPH96"),
-            ("cap_max", 4, max_glyph, max_label),
             ("cap_close", 8, 11, "DWMWindow.BUTTONCLOSEGLYPH96"),
+            ("cap_max", 4, max_glyph, max_label),
+            ("cap_min", 6, 23, "DWMWindow.BUTTONMINGLYPH96"),
         ]
     };
-    let button_w = metrics.button_w;
     let button_h = caption_h;
     let button_top = win.top;
-    for (i, (id, btn_part, glyph_part, label)) in glyphs.iter().enumerate() {
-        let right = win.right - border_r - (2 - i as i32) * button_w;
-        let rect = Rect::new(right - button_w, button_top, right, button_top + button_h);
+    let mut cursor_right = win.right - border_r;
+    for (id, btn_part, glyph_part, label) in glyphs {
+        let bw = crate::render::frame::atlas_button_logical_size(c.style, btn_part)
+            .map(|(w, _)| w)
+            .unwrap_or(metrics.button_w);
+        let rect = Rect::new(cursor_right - bw, button_top, cursor_right, button_top + button_h);
+        cursor_right -= bw;
         let glyph_inactive = match c
             .style
-            .effective_prop_map("DWMWindow", *glyph_part, 1)
+            .effective_prop_map("DWMWindow", glyph_part, 1)
             .get(&crate::render::scene::ids::IMAGECOUNT)
             .map(|p| &p.value)
         {
@@ -803,7 +844,7 @@ fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rec
         } else {
             glyph_inactive
         };
-        let btn_props = c.style.effective_prop_map("DWMWindow", *btn_part, state);
+        let btn_props = c.style.effective_prop_map("DWMWindow", btn_part, state);
         let btn_margins = match btn_props
             .get(&crate::render::scene::ids::SIZINGMARGINS)
             .map(|p| &p.value)
@@ -824,9 +865,9 @@ fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rec
             rect.right + cm.right,
             rect.bottom + cm.bottom,
         );
-        let drew_btn = c.scene.paint_atlas_nine(c.style, "DWMWindow", *btn_part, state, bg_rect, btn_margins);
+        let drew_btn = c.scene.paint_atlas_nine(c.style, "DWMWindow", btn_part, state, bg_rect, btn_margins);
         if !drew_btn && state >= 2 {
-            let bg = if *id == "cap_close" {
+            let bg = if id == "cap_close" {
                 if state == 3 { Color::rgb(0xc4, 0x2b, 0x1c) } else { Color::rgb(0xe8, 0x11, 0x23) }
             } else if state == 3 {
                 Color::rgb(0xd6, 0xd6, 0xd6)
@@ -836,7 +877,7 @@ fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rec
             c.scene.canvas.fill_rect(rect, bg);
         }
         let widget = c.widget(id, Action::Press, label);
-        c.draw_state("DWMWindow", *glyph_part, state, rect, widget);
+        c.draw_state("DWMWindow", glyph_part, state, rect, widget);
     }
 
     // Fill client area cleanly after caption buttons so positive bottom CONTENTMARGINS
@@ -1135,35 +1176,36 @@ fn edit(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect, text: &str, disabled: b
     let focused = !disabled && !readonly && ui.edit_is_focused(id);
     let bg_state = if disabled { 3 } else if readonly { 5 } else if focused { 4 } else { 1 };
     let border_state = if disabled { 4 } else if focused { 3 } else { 1 };
-    if !disabled && !readonly {
-        c.scene.canvas.fill_rect(rect, Color::WHITE);
-        c.draw_state("Edit", 3, bg_state, rect, None);
-    }
+    let base_bg = if disabled || readonly {
+        sys_color(c.style, crate::render::scene::ids::BTNFACE, Color::rgb(0xf0, 0xf0, 0xf0))
+    } else {
+        sys_color(c.style, crate::render::scene::ids::WINDOW, Color::WHITE)
+    };
+    c.scene.canvas.fill_rect(rect, base_bg);
+    c.draw_state("Edit", 3, bg_state, rect, None);
     let widget = if disabled {
         None
     } else {
         c.widget(id, Action::Focus, "Edit.EDITTEXT")
     };
     c.draw_state("Edit", 6, border_state, rect, widget);
-    if disabled || readonly {
-        let face = sys_color(c.style, crate::render::scene::ids::BTNFACE, Color::rgb(0xf0, 0xf0, 0xf0));
-        c.scene.canvas.fill_rect(
-            Rect::new(rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1),
-            face,
-        );
-    }
     let display = if password { "••••••••" } else { text };
+    let txt_col = if disabled {
+        c.disabled_color()
+    } else {
+        c.text_color("Edit", 1, border_state)
+    };
     c.text(
         Rect::new(rect.left + 6, rect.top + 5, rect.right - 6, rect.bottom - 3),
         display,
-        if disabled { DISABLED_TEXT } else { TEXT },
+        txt_col,
         12,
         false,
         Align::Left,
     );
     if focused {
         let caret_x = rect.left + 8 + (display.chars().count() as i32 * 7).min(rect.width() - 14);
-        c.scene.canvas.fill_rect(Rect::new(caret_x, rect.top + 5, caret_x + 1, rect.bottom - 5), TEXT);
+        c.scene.canvas.fill_rect(Rect::new(caret_x, rect.top + 5, caret_x + 1, rect.bottom - 5), txt_col);
     }
 }
 
@@ -1180,7 +1222,7 @@ fn combo(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect, editable: bool, disabl
         let bg = if disabled {
             sys_color(c.style, crate::render::scene::ids::BTNFACE, Color::rgb(0xf0, 0xf0, 0xf0))
         } else {
-            Color::WHITE
+            sys_color(c.style, crate::render::scene::ids::WINDOW, Color::WHITE)
         };
         c.scene.canvas.fill_rect(rect, bg);
         let edit_widget = if disabled { None } else { c.widget(id, Action::Focus, "ComboBox · 可编辑") };
@@ -1195,8 +1237,8 @@ fn combo(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect, editable: bool, disabl
             c.widget(&format!("{id}_arrow"), Action::ComboToggle, "Combobox.DROPDOWNBUTTONRIGHT")
         };
         if !c.draw_state("Combobox", 6, arrow_state, arrow, widget.clone()) {
-            c.draw_state("Combobox", 1, arrow_state, arrow, widget);
-            c.glyph_fallback("Combobox", 1, arrow_state, arrow, 1);
+            let drew = c.draw_state("Combobox", 1, arrow_state, arrow, widget);
+            c.glyph_fallback("Combobox", 1, arrow_state, arrow, 1, drew);
         }
     } else {
         let state = if disabled { 4 } else if arrow_pressed { 3 } else if ui.is_hover(id) || arrow_hot { 2 } else { 1 };
@@ -1273,10 +1315,10 @@ fn spin_buttons(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
     let down_state = if ui.is_pressed(&down_id) { 3 } else if ui.is_hover(&down_id) { 2 } else { 1 };
     let up_widget = c.widget(&up_id, Action::Spin { delta: 1 }, "Spin.UP");
     let down_widget = c.widget(&down_id, Action::Spin { delta: -1 }, "Spin.DOWN");
-    c.draw_state("Spin", 1, up_state, up, up_widget);
-    c.draw_state("Spin", 2, down_state, down, down_widget);
-    c.glyph_fallback("Spin", 1, up_state, up, 0);
-    c.glyph_fallback("Spin", 2, down_state, down, 1);
+    let drew_up = c.draw_state("Spin", 1, up_state, up, up_widget);
+    let drew_dn = c.draw_state("Spin", 2, down_state, down, down_widget);
+    c.glyph_fallback("Spin", 1, up_state, up, 0, drew_up);
+    c.glyph_fallback("Spin", 2, down_state, down, 1, drew_dn);
 }
 
 fn link(c: &mut Ctx, text: &str, rect: Rect) {
@@ -1342,29 +1384,39 @@ fn theme_select_colors(style: &VisualStyle) -> (Color, Color, Color) {
 
 fn listbox(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
     let (select_bg, select_border, hot_bg) = theme_select_colors(c.style);
+    c.scene.canvas.fill_rect(rect, sys_color(c.style, crate::render::scene::ids::WINDOW, Color::WHITE));
     c.draw_state("Listbox", 0, 0, rect, None);
     let selected = ui.list_selected(id);
     for (i, item) in LISTBOX_ITEMS.iter().enumerate() {
         let row = Rect::new(rect.left + 2, rect.top + 2 + i as i32 * 24, rect.right - 2, rect.top + 2 + i as i32 * 24 + 24);
         let hot = ui.is_hover(&format!("{id}_{i}"));
-        let state = match (hot, selected == Some(i)) {
+        let is_sel = selected == Some(i);
+        let state = match (hot, is_sel) {
             (true, true) => 2,
             (false, true) => 3,
             (true, false) => 1,
             (false, false) => 0,
         };
         let widget = c.widget(&format!("{id}_{i}"), Action::ListSelect { index: i }, &format!("Listbox.ITEM · {item}"));
-        if selected == Some(i) {
-            c.scene.canvas.fill_rect(row, select_bg);
-            c.scene.canvas.stroke_rect(row, select_border, 1);
-        } else if hot {
-            c.scene.canvas.fill_rect(row, hot_bg);
+        let drew = if is_sel || hot {
+            c.draw_state("Listbox", 5, state, row, widget.clone())
+        } else {
+            false
+        };
+        if !drew {
+            if is_sel {
+                c.scene.canvas.fill_rect(row, select_bg);
+                c.scene.canvas.stroke_rect(row, select_border, 1);
+            } else if hot {
+                c.scene.canvas.fill_rect(row, hot_bg);
+            }
+            c.hit("Listbox", 5, state, row, widget);
         }
-        c.hit("Listbox", 5, state, row, widget);
+        let col = c.text_color("Listbox", 5, state);
         c.text(
             Rect::new(row.left + 6, row.top + 4, row.right - 4, row.bottom - 2),
             *item,
-            TEXT,
+            col,
             12,
             false,
             Align::Left,
@@ -1374,50 +1426,69 @@ fn listbox(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
 
 fn list_view(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
     let (select_bg, select_border, hot_bg) = theme_select_colors(c.style);
+    c.scene.canvas.fill_rect(rect, sys_color(c.style, crate::render::scene::ids::WINDOW, Color::WHITE));
     c.draw_state("ListView", 0, 0, rect, None);
     let header_h = 26;
     let columns = [("名称", 0, 70), ("类型", 70, 48), ("大小", 118, 58)];
+    let hdr_col = c.text_color("Header", 1, 1);
     for (name, x, w) in columns {
         let header = Rect::new(rect.left + x, rect.top, rect.left + x + w, rect.top + header_h);
         c.draw_state("Header", 1, 1, header, None);
         if x == 0 && c.style.class_by_name("Header").map(|cl| cl.parts.contains_key(&4)).unwrap_or(false) {
             let arrow = Rect::new(header.right - 10, header.top + 8, header.right - 2, header.top + 18);
-            c.draw_state("Header", 4, 1, arrow, None);
-            c.glyph_fallback("Header", 4, 1, arrow, 1);
+            let drew_arrow = c.draw_state("Header", 4, 1, arrow, None);
+            c.glyph_fallback("Header", 4, 1, arrow, 1, drew_arrow);
         }
         c.text(
             Rect::new(header.left + 6, header.top + 4, header.right - 4, header.bottom - 2),
             name,
-            TEXT,
+            hdr_col,
             11,
             false,
             Align::Left,
         );
     }
+    let lv_class = if c.style.class_by_name("Explorer::ListView").is_some() {
+        "Explorer::ListView"
+    } else if c.style.class_by_name("ItemsView::ListView").is_some() {
+        "ItemsView::ListView"
+    } else {
+        "ListView"
+    };
     let rows = [("文件一", "文本", "12 KB"), ("文件二", "图片", "240 KB"), ("文件三", "程序", "1.2 MB")];
     let selected = ui.list_selected(id);
+    let muted = c.muted_color();
     for (i, row) in rows.iter().enumerate() {
         let (name, kind, size) = *row;
         let y = rect.top + header_h + i as i32 * 24;
         let row_rect = Rect::new(rect.left, y, rect.right, y + 24);
         let hot = ui.is_hover(&format!("{id}_{i}"));
-        let state = match (hot, selected == Some(i)) {
+        let is_sel = selected == Some(i);
+        let state = match (hot, is_sel) {
             (true, true) => 6,
             (false, true) => 3,
             (true, false) => 2,
             (false, false) => 1,
         };
-        let widget = c.widget(&format!("{id}_{i}"), Action::ListSelect { index: i }, &format!("ListView.LISTITEM · {name}"));
-        if selected == Some(i) {
-            c.scene.canvas.fill_rect(row_rect, select_bg);
-            c.scene.canvas.stroke_rect(row_rect, select_border, 1);
-        } else if hot {
-            c.scene.canvas.fill_rect(row_rect, hot_bg);
+        let widget = c.widget(&format!("{id}_{i}"), Action::ListSelect { index: i }, &format!("{lv_class}.LISTITEM · {name}"));
+        let drew = if is_sel || hot {
+            c.draw_state(lv_class, 1, state, row_rect, widget.clone())
+        } else {
+            false
+        };
+        if !drew {
+            if is_sel {
+                c.scene.canvas.fill_rect(row_rect, select_bg);
+                c.scene.canvas.stroke_rect(row_rect, select_border, 1);
+            } else if hot {
+                c.scene.canvas.fill_rect(row_rect, hot_bg);
+            }
+            c.hit(lv_class, 1, state, row_rect, widget);
         }
-        c.hit("ListView", 1, state, row_rect, widget);
-        c.text(Rect::new(row_rect.left + 6, y + 4, row_rect.left + 66, y + 22), name, TEXT, 11, false, Align::Left);
-        c.text(Rect::new(row_rect.left + 74, y + 4, row_rect.left + 116, y + 22), kind, MUTED, 11, false, Align::Left);
-        c.text(Rect::new(row_rect.left + 120, y + 4, row_rect.right - 5, y + 22), size, MUTED, 11, false, Align::Right);
+        let col = c.text_color(lv_class, 1, state);
+        c.text(Rect::new(row_rect.left + 6, y + 4, row_rect.left + 66, y + 22), name, col, 11, false, Align::Left);
+        c.text(Rect::new(row_rect.left + 74, y + 4, row_rect.left + 116, y + 22), kind, muted, 11, false, Align::Left);
+        c.text(Rect::new(row_rect.left + 120, y + 4, row_rect.right - 5, y + 22), size, muted, 11, false, Align::Right);
     }
 }
 
@@ -1432,7 +1503,13 @@ const TREE_NODES: [(usize, i32, &str, bool); 5] = [
 
 fn tree_view(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
     let (select_bg, select_border, hot_bg) = theme_select_colors(c.style);
+    c.scene.canvas.fill_rect(rect, sys_color(c.style, crate::render::scene::ids::WINDOW, Color::WHITE));
     c.draw_state("TreeView", 0, 0, rect, None);
+    let tv_class = if c.style.class_by_name("Explorer::TreeView").is_some() {
+        "Explorer::TreeView"
+    } else {
+        "TreeView"
+    };
     let mut y = rect.top + 4;
     for (node, depth, label, has_children) in TREE_NODES {
         if depth > 0 && !ui.tree_is_expanded(0) {
@@ -1450,14 +1527,21 @@ fn tree_view(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
             (true, false) => 2,
             (false, false) => 1,
         };
-        let widget = c.widget(&format!("{id}_{node}"), Action::TreeSelect { node }, &format!("TreeView.TREEITEM · {label}"));
-        if selected {
-            c.scene.canvas.fill_rect(row, select_bg);
-            c.scene.canvas.stroke_rect(row, select_border, 1);
-        } else if hot {
-            c.scene.canvas.fill_rect(row, hot_bg);
+        let widget = c.widget(&format!("{id}_{node}"), Action::TreeSelect { node }, &format!("{tv_class}.TREEITEM · {label}"));
+        let drew = if selected || hot {
+            c.draw_state(tv_class, 1, row_state, row, widget.clone())
+        } else {
+            false
+        };
+        if !drew {
+            if selected {
+                c.scene.canvas.fill_rect(row, select_bg);
+                c.scene.canvas.stroke_rect(row, select_border, 1);
+            } else if hot {
+                c.scene.canvas.fill_rect(row, hot_bg);
+            }
+            c.hit(tv_class, 1, row_state, row, widget);
         }
-        c.hit("TreeView", 1, row_state, row, widget);
 
         if has_children {
             let expanded = ui.tree_is_expanded(node);
@@ -1465,12 +1549,13 @@ fn tree_view(c: &mut Ctx, ui: &UiState, id: &str, rect: Rect) {
             let glyph_rect = Rect::new(rect.left + 6 + depth * 16, y + 3, rect.left + 22 + depth * 16, y + 17);
             let glyph_hot = ui.is_hover(&glyph_id);
             let glyph_widget = c.widget(&glyph_id, Action::TreeExpand { node }, "TreeView.GLYPH");
-            c.draw_state("TreeView", if glyph_hot { 4 } else { 2 }, if expanded { 2 } else { 1 }, glyph_rect, glyph_widget);
+            c.draw_state(tv_class, if glyph_hot { 4 } else { 2 }, if expanded { 2 } else { 1 }, glyph_rect, glyph_widget);
         }
+        let col = c.text_color(tv_class, 1, row_state);
         c.text(
             Rect::new(rect.left + 24 + depth * 16, y + 3, rect.right - 4, y + 18),
             label,
-            TEXT,
+            col,
             12,
             false,
             Align::Left,
@@ -1610,9 +1695,7 @@ fn track_state(ui: &UiState, id: &str) -> i32 {
     }
 }
 
-/// Draws an arrow button. Aero's image is a flat 17×17 background without the
-/// chevron (Windows draws it with a built-in glyph), so when the slice has too
-/// little contrast we draw the chevron ourselves.
+/// Draws a scrollbar arrow button following `uxtheme.dll` (`TRANSPARENT` + `GLYPHTYPE`).
 fn draw_arrow(c: &mut Ctx, base_state: i32, rect: Rect, widget: Option<Widget>, dir: i32) {
     let Some(widget) = widget else {
         return;
@@ -1624,10 +1707,6 @@ fn draw_arrow(c: &mut Ctx, base_state: i32, rect: Rect, widget: Option<Widget>, 
     } else {
         base_state
     };
-    let stats = c
-        .scene
-        .image_slice_stats(c.style, "ScrollBar", 1, state);
-    let flat = stats.map(|(min, max, _)| max.saturating_sub(min) < 40).unwrap_or(true);
     let transparent = matches!(
         c.style
             .effective_prop_map("ScrollBar", 1, state)
@@ -1635,44 +1714,37 @@ fn draw_arrow(c: &mut Ctx, base_state: i32, rect: Rect, widget: Option<Widget>, 
             .map(|p| &p.value),
         Some(PropValue::Bool(true))
     );
-    if transparent {
-        c.draw_state_keyed("ScrollBar", 1, state, rect, Some(widget));
+    let drew = if transparent {
+        c.draw_state_keyed("ScrollBar", 1, state, rect, Some(widget))
     } else {
-        c.draw_state("ScrollBar", 1, state, rect, Some(widget));
-    }
-    if flat {
-        let average = stats.map(|(_, _, avg)| avg).unwrap_or(150);
-        let color = if average > 140 {
-            Color::rgb(0x55, 0x55, 0x55)
-        } else {
-            Color::rgb(0xe8, 0xe8, 0xe8)
-        };
-        chevron(c, rect, dir, color);
-    }
+        c.draw_state("ScrollBar", 1, state, rect, Some(widget))
+    };
+    c.glyph_fallback("ScrollBar", 1, state, rect, dir, drew);
 }
 
 impl Ctx<'_> {
-    /// Some theme parts are only the button background; Windows draws the
-    /// arrow/chevron glyph itself (combobox dropdown, spinner arrows). When the
-    /// image slice has no contrasting glyph, draw one so the control is not an
-    /// empty square.
-    fn glyph_fallback(&mut self, class: &str, part_id: i32, state_id: i32, rect: Rect, dir: i32) {
-        let contrast = self
-            .scene
-            .image_slice_center_contrast(self.style, class, part_id, state_id)
-            .unwrap_or(0);
-        if contrast >= 40 {
+    /// Authentic `uxtheme.dll` glyph resolution:
+    /// - `GLYPHTYPE == 1` (`IMAGEGLYPH`): already drawn by `draw_image` / `draw_part_keyed`
+    ///   from `GLYPHIMAGEFILE` or DPI `IMAGEFILE1..3`.
+    /// - `GLYPHTYPE == 2` (`FONTGLYPH`): Windows renders a Marlett/Segoe font glyph in
+    ///   `GLYPHTEXTCOLOR` / `TEXTCOLOR`; draw a vector chevron in that exact color.
+    /// - Otherwise: only draw a fallback chevron if the theme drew nothing at all.
+    fn glyph_fallback(&mut self, class: &str, part_id: i32, state_id: i32, rect: Rect, dir: i32, drew: bool) {
+        let map = self.style.effective_prop_map(class, part_id, state_id);
+        let glyph_type = match map.get(&crate::render::scene::ids::GLYPHTYPE).map(|p| &p.value) {
+            Some(PropValue::Enum(v)) => *v,
+            _ => 0,
+        };
+        if drew && glyph_type != 2 {
             return;
         }
-        let average = self
-            .scene
-            .image_slice_stats(self.style, class, part_id, state_id)
-            .map(|(_, _, avg)| avg)
-            .unwrap_or(150);
-        let color = if average > 140 {
-            Color::rgb(0x55, 0x55, 0x55)
-        } else {
-            Color::rgb(0xe8, 0xe8, 0xe8)
+        let color = match map
+            .get(&crate::render::scene::ids::GLYPHTEXTCOLOR)
+            .or_else(|| map.get(&crate::render::scene::ids::TEXTCOLOR))
+            .map(|p| &p.value)
+        {
+            Some(PropValue::Color(c)) => *c,
+            _ => sys_color(self.style, crate::render::scene::ids::BTNTEXT, Color::rgb(0x55, 0x55, 0x55)),
         };
         chevron(self, rect, dir, color);
     }
@@ -1842,16 +1914,32 @@ fn draw_menu_bar(c: &mut Ctx, rect: Rect, ui: &UiState) {
         let open = ui.menu_open() == Some(i);
         let state = if open { 3 } else if ui.is_hover(&format!("menu_{i}")) { 2 } else { 1 };
         let widget = c.widget(&format!("menu_{i}"), Action::MenuOpen { index: i }, &format!("Menu.BARITEM · {title}"));
-        if state == 3 || state == 2 {
-            let (select_bg, select_border, _) = theme_select_colors(c.style);
-            c.scene.canvas.fill_rect(item, select_bg);
-            c.scene.canvas.stroke_rect(item, select_border, 1);
+        let drew = c.draw_state("Menu", 8, state, item, widget.clone());
+        if !drew {
+            if state == 3 || state == 2 {
+                let hi = sys_color(
+                    c.style,
+                    crate::render::scene::ids::MENUHILIGHT,
+                    sys_color(c.style, crate::render::scene::ids::HIGHLIGHT, Color::rgb(0x00, 0x78, 0xd7)),
+                );
+                c.scene.canvas.fill_rect(item, blend_with_white(hi, 64));
+                c.scene.canvas.stroke_rect(item, blend_with_white(hi, 128), 1);
+            }
+            c.hit("Menu", 8, state, item, widget);
         }
-        c.draw_state("Menu", 8, state, item, widget);
+        let menu_tc = match c
+            .style
+            .effective_prop_map("Menu", 8, state)
+            .get(&crate::render::scene::ids::TEXTCOLOR)
+            .map(|p| &p.value)
+        {
+            Some(PropValue::Color(col)) => *col,
+            _ => sys_color(c.style, crate::render::scene::ids::MENUTEXT, TEXT),
+        };
         c.text(
             Rect::new(item.left, item.top + 3, item.right, item.bottom - 2),
             *title,
-            TEXT,
+            menu_tc,
             12,
             false,
             Align::Center,
@@ -2125,13 +2213,22 @@ pub fn taskbar_scene_with_cache(
             let item_rect = Rect::new(prog_rect.left + 12, iy, prog_rect.right - 12, iy + 40);
             let wid = format!("shell_app_{idx}");
             let is_hot = ui.hover() == Some(wid.as_str());
-            if is_hot {
-                ctx.scene.canvas.fill_rect_alpha(item_rect, Color::rgb(0x38, 0xa4, 0xe8), 44);
+            let w_item = ctx.widget(&wid, Action::Press, label);
+            let item_state = if is_hot { 2 } else { 1 };
+            let drew_item = if is_hot {
+                ctx.scene.draw_widget(style, "StartMenu::ListView", 1, item_state, item_rect, w_item.clone())
+            } else {
+                false
+            };
+            if !drew_item {
+                if is_hot {
+                    let hi = sys_color(style, crate::render::scene::ids::HIGHLIGHT, Color::rgb(0x00, 0x78, 0xd7));
+                    ctx.scene.canvas.fill_rect_alpha(item_rect, hi, 44);
+                }
+                ctx.scene.push_region(style, "StartMenu::ListView", 1, item_state, item_rect, w_item);
             }
             let icon_r = Rect::new(item_rect.left + 8, item_rect.top + 8, item_rect.left + 32, item_rect.top + 32);
             ctx.scene.canvas.fill_round_rect(icon_r, 6, *badge);
-            let w_item = ctx.widget(&wid, Action::Press, label);
-            ctx.scene.push_region(style, "StartMenu::ListView", 1, if is_hot { 2 } else { 1 }, item_rect, w_item);
             push_txt(
                 &mut ctx.scene,
                 Rect::new(icon_r.right + 12, item_rect.top, item_rect.right - 8, item_rect.bottom),
@@ -2173,8 +2270,12 @@ pub fn taskbar_scene_with_cache(
         let open_w = ctx.widget("shell_openbox", Action::Press, "开始菜单 · 搜索栏");
         ctx.scene.draw_widget(style, "StartPanel", 15, 1, open_rect, open_w);
         let search_inner = Rect::new(open_rect.left + 14, open_rect.top + 10, open_rect.right - 14, open_rect.bottom - 10);
-        ctx.scene.canvas.fill_round_rect(search_inner, 6, Color::rgb(0xff, 0xff, 0xff));
-        ctx.scene.canvas.stroke_rect(search_inner, Color::rgb(0x9d, 0xd4, 0xf8), 1);
+        if !ctx.scene.draw_widget(style, "SearchBox", 1, 1, search_inner, None) {
+            let win_bg = sys_color(style, crate::render::scene::ids::WINDOW, Color::WHITE);
+            let brd = sys_color(style, crate::render::scene::ids::BTNSHADOW, Color::rgb(0x99, 0x99, 0x99));
+            ctx.scene.canvas.fill_rect(search_inner, win_bg);
+            ctx.scene.canvas.stroke_rect(search_inner, brd, 1);
+        }
         push_txt(
             &mut ctx.scene,
             Rect::new(search_inner.left + 10, search_inner.top, search_inner.right - 10, search_inner.bottom),
@@ -2274,15 +2375,16 @@ pub fn taskbar_scene_with_cache(
     } else {
         1
     };
-    if orb_state == 2 {
-        ctx.scene.canvas.fill_rect_alpha(orb_rect, Color::rgb(0xff, 0xff, 0xff), 55);
-    } else if orb_state == 3 {
-        ctx.scene.canvas.fill_rect_alpha(orb_rect, Color::rgb(0x38, 0xa4, 0xe8), 75);
-    }
     let orb_w = ctx.widget("shell_start_orb", Action::Toggle, "开始按钮 (TaskbarPearl)");
     let orb_icon_rect = Rect::new(orb_rect.left + 4, orb_rect.top + 4, orb_rect.right - 4, orb_rect.bottom - 4);
     if !ctx.scene.draw_widget(style, "TaskbarPearl", 1, orb_state, orb_icon_rect, orb_w.clone()) {
-        ctx.scene.canvas.fill_round_rect(orb_icon_rect, 16, Color::rgb(0x38, 0xa4, 0xe8));
+        let hi = sys_color(style, crate::render::scene::ids::HIGHLIGHT, Color::rgb(0x00, 0x78, 0xd7));
+        if orb_state == 2 {
+            ctx.scene.canvas.fill_rect_alpha(orb_rect, Color::WHITE, 55);
+        } else if orb_state == 3 {
+            ctx.scene.canvas.fill_rect_alpha(orb_rect, hi, 75);
+        }
+        ctx.scene.canvas.fill_round_rect(orb_icon_rect, 16, hi);
         ctx.scene.push_region(style, "TaskbarPearl", 1, orb_state, orb_rect, orb_w);
     }
 
@@ -2427,8 +2529,17 @@ pub fn explorer_scene_with_cache(
         let tw = 56;
         let tr = Rect::new(rx, ribbon.top + 3, rx + tw, ribbon.bottom - 2);
         if idx == 0 {
-            ctx.scene.canvas.fill_round_rect(tr, 4, Color::rgb(0x38, 0xa4, 0xe8));
-            push_txt(&mut ctx.scene, tr, lbl, Color::rgb(0xff, 0xff, 0xff), 12, true, Align::Center, "Menu", 8, 1);
+            let wt = ctx.widget("exp_tab_0", Action::Press, lbl);
+            let drew = ctx.scene.draw_widget(style, "Menu", 8, 3, tr, wt.clone());
+            let file_tc = if drew {
+                ctx.text_color("Menu", 8, 3)
+            } else {
+                let hi = sys_color(style, crate::render::scene::ids::HIGHLIGHT, Color::rgb(0x00, 0x78, 0xd7));
+                ctx.scene.canvas.fill_rect(tr, hi);
+                ctx.scene.push_region(style, "Menu", 8, 3, tr, wt);
+                sys_color(style, crate::render::scene::ids::HIGHLIGHTTEXT, Color::WHITE)
+            };
+            push_txt(&mut ctx.scene, tr, lbl, file_tc, 12, true, Align::Center, "Menu", 8, 3);
         } else {
             let wid = format!("exp_tab_{idx}");
             let st = if ui.hover() == Some(wid.as_str()) { 2 } else { 1 };
@@ -2529,7 +2640,15 @@ pub fn explorer_scene_with_cache(
     }
 
     let list_r = Rect::new(tree_r.right, body.top, body.right - sb_w, body.bottom - sb_w);
-    ctx.scene.canvas.fill_rect(list_r, Color::rgb(0xff, 0xff, 0xff));
+    let items_bg = match style
+        .effective_prop_map("ItemsView", 0, 0)
+        .get(&crate::render::scene::ids::FILLCOLOR)
+        .map(|p| &p.value)
+    {
+        Some(PropValue::Color(col)) => *col,
+        _ => sys_color(style, crate::render::scene::ids::WINDOW, Color::WHITE),
+    };
+    ctx.scene.canvas.fill_rect(list_r, items_bg);
 
     let hdr_h = 26;
     let hdr_class = if style.class_by_name("ItemsView::Header").is_some() { "ItemsView::Header" } else { "Header" };
@@ -2614,7 +2733,8 @@ pub fn explorer_scene_with_cache(
     let status_r = Rect::new(client.left, body.bottom, client.right, client.bottom);
     let st_w = ctx.widget("exp_status", Action::Press, "状态栏 (Status)");
     if !ctx.scene.draw_widget(style, "Status", 0, 1, status_r, st_w.clone()) {
-        ctx.scene.canvas.fill_rect(status_r, Color::rgb(0xf4, 0xf9, 0xfe));
+        let st_bg = sys_color(style, crate::render::scene::ids::BTNFACE, Color::rgb(0xf0, 0xf0, 0xf0));
+        ctx.scene.canvas.fill_rect(status_r, st_bg);
         ctx.scene.push_region(style, "Status", 0, 1, status_r, st_w);
     }
     push_txt(&mut ctx.scene, Rect::new(status_r.left + 12, status_r.top, status_r.right - 12, status_r.bottom), "98 items   |   1 item selected", MUTED, 11, false, Align::Left, "Status", 0, 1);
