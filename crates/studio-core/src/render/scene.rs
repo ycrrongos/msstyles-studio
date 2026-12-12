@@ -15,8 +15,18 @@ use crate::vista::VisualStyle;
 
 /// Identifiers used by the P0 renderer (values from `VisualStyleDefinitions.cs`).
 pub mod ids {
+    pub const COLOR: i32 = 204;
+    pub const HIGHLIGHT: i32 = 1614;
+    pub const BTNFACE: i32 = 1616;
     pub const IMAGEFILE: i32 = 3001;
     pub const IMAGEFILE1: i32 = 3002;
+    pub const IMAGEFILE2: i32 = 3003;
+    pub const IMAGEFILE3: i32 = 3004;
+    pub const IMAGEFILE4: i32 = 3005;
+    pub const IMAGEFILE5: i32 = 3006;
+    pub const GLYPHIMAGEFILE: i32 = 3008;
+    pub const GLYPHTYPE: i32 = 4012;
+    pub const IMAGESELECTTYPE: i32 = 4013;
     pub const SIZINGMARGINS: i32 = 3601;
     pub const CONTENTMARGINS: i32 = 3602;
     pub const BORDERCOLOR: i32 = 3801;
@@ -38,6 +48,8 @@ pub mod ids {
     /// `ATLASIMAGE` / `IMAGEATLAS` (8000 / 213): id of the STREAM atlas.
     pub const ATLASIMAGE: i32 = 8000;
     pub const IMAGEATLAS: i32 = 213;
+    pub const WINDOW: i32 = 1606;
+    pub const BTNSHADOW: i32 = 1617;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +97,8 @@ pub struct Scene {
     pub canvas: Canvas,
     pub regions: Vec<Region>,
     pub texts: Vec<TextItem>,
+    pub window_rect: Option<Rect>,
+    pub caption_rect: Option<Rect>,
     image_cache: ImageCache,
 }
 
@@ -98,6 +112,8 @@ impl Scene {
             canvas: Canvas::new(width, height, background),
             regions: Vec::new(),
             texts: Vec::new(),
+            window_rect: None,
+            caption_rect: None,
             image_cache,
         }
     }
@@ -423,6 +439,20 @@ impl Scene {
             };
             self.image_cache.lock().unwrap().insert(cache_key, bitmap);
         }
+        let count = int_of(resolved.get(&ids::IMAGECOUNT)).unwrap_or(1).max(1);
+        let horizontal = enum_of(resolved.get(&ids::IMAGELAYOUT)).unwrap_or(0) == 1;
+        let idx = (state_id - 1).clamp(0, count - 1);
+        let src = if count > 1 {
+            if horizontal {
+                let sw = (area.width() / count).max(1);
+                Rect::new(area.left + idx * sw, area.top, area.left + (idx + 1) * sw, area.bottom)
+            } else {
+                let sh = (area.height() / count).max(1);
+                Rect::new(area.left, area.top + idx * sh, area.right, area.top + (idx + 1) * sh)
+            }
+        } else {
+            area
+        };
         let alpha = int_of(resolved.get(&ids::ALPHALEVEL)).unwrap_or(255).clamp(0, 255) as u8;
         {
             let cache = self.image_cache.lock().unwrap();
@@ -430,10 +460,68 @@ impl Scene {
                 return false;
             };
             self.canvas
-                .draw_bitmap_nine(bitmap, area, rect, margins, alpha, false);
+                .draw_bitmap_nine(bitmap, src, rect, margins, alpha, false);
         }
         true
     }
+    /// Returns the maximum alpha value in an atlas part's state slice (0 means
+    /// completely transparent, e.g. borderless Win10 LEFT/RIGHT/BOTTOMFRAME).
+    pub fn atlas_slice_max_alpha(
+        &mut self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+    ) -> Option<u8> {
+        let resolved = style.effective_prop_map(class_name, part_id, state_id);
+        let area = match resolved.get(&ids::ATLASRECT).map(|p| &p.value) {
+            Some(PropValue::Rect(area)) => *area,
+            _ => return None,
+        };
+        let atlas_id = match resolved.get(&ids::ATLASIMAGE).map(|p| &p.value) {
+            Some(PropValue::DiskStream(id)) => *id,
+            _ => match resolved.get(&ids::IMAGEATLAS).map(|p| &p.value) {
+                Some(PropValue::DiskStream(id)) => *id,
+                _ => return None,
+            },
+        };
+        let cache_key = -atlas_id;
+        if !self.image_cache.lock().unwrap().contains_key(&cache_key) {
+            let data = style.stream(atlas_id)?;
+            let bitmap = decode_png(data).ok()?;
+            self.image_cache.lock().unwrap().insert(cache_key, bitmap);
+        }
+        let count = int_of(resolved.get(&ids::IMAGECOUNT)).unwrap_or(1).max(1);
+        let horizontal = enum_of(resolved.get(&ids::IMAGELAYOUT)).unwrap_or(0) == 1;
+        let idx = (state_id - 1).clamp(0, count - 1);
+        let src = if count > 1 {
+            if horizontal {
+                let sw = (area.width() / count).max(1);
+                Rect::new(area.left + idx * sw, area.top, area.left + (idx + 1) * sw, area.bottom)
+            } else {
+                let sh = (area.height() / count).max(1);
+                Rect::new(area.left, area.top + idx * sh, area.right, area.top + (idx + 1) * sh)
+            }
+        } else {
+            area
+        };
+        let cache = self.image_cache.lock().unwrap();
+        let bitmap = cache.get(&cache_key)?;
+        let mut max_a = 0u8;
+        for y in src.top.max(0)..src.bottom.min(bitmap.height as i32) {
+            for x in src.left.max(0)..src.right.min(bitmap.width as i32) {
+                let a = bitmap.get(x as u32, y as u32).a;
+                if a > max_a {
+                    max_a = a;
+                    if max_a == 255 {
+                        return Some(255);
+                    }
+                }
+            }
+        }
+        Some(max_a)
+    }
+
     /// Draws a widget with an explicit `SIZINGTYPE` override and no hit region.
     pub fn paint_widget_sizing(
         &mut self,
@@ -612,14 +700,7 @@ impl Scene {
             } else {
                 Rect::new(0, 0, bitmap.width as i32, bitmap.height as i32)
             };
-            // Thin 1 px gradients (Aero) are per-state slices; chunkier images
-            // (MaoyuNing) are repeating decorative brushes, so tile the whole
-            // bitmap instead of a 1/5 slice that would cut the pattern.
-            let area = if slice.width() > 2 && slice.height() > 2 {
-                Rect::new(0, 0, bitmap.width as i32, bitmap.height as i32)
-            } else {
-                slice
-            };
+            let area = slice;
             if horizontal {
                 let tile_w = area.width().max(1);
                 if tile_w <= 1 {
@@ -735,10 +816,7 @@ impl Scene {
         let atlas_rect = rect_of(resolved.get(&ids::ATLASRECT));
         let atlas_id = stream_of(resolved.get(&ids::ATLASIMAGE))
             .or_else(|| stream_of(resolved.get(&ids::IMAGEATLAS)));
-        let image_id = match resolved.get(&ids::IMAGEFILE) {
-            Some(p) => image_id_of(p),
-            None => resolved.get(&ids::IMAGEFILE1).and_then(|p| image_id_of(p)),
-        };
+        let image_id = resolve_existing_image_id(style, resolved);
 
         let (cache_key, source) = match (atlas_rect, atlas_id) {
             (Some(area), Some(atlas)) => {
@@ -800,9 +878,16 @@ impl Scene {
 
         let margins = margins_of(resolved.get(&ids::SIZINGMARGINS)).unwrap_or_default();
         // Missing SIZINGTYPE + nine-slice margins means "stretch" in Windows.
-        let sizing_type = sizing_override
-            .or_else(|| enum_of(resolved.get(&ids::SIZINGTYPE)))
-            .unwrap_or_else(|| if margins.is_zero() { 0 } else { 1 });
+        let fallback_dpi_glyph = cache_key >= 0
+            && !resolved.contains_key(&ids::IMAGEFILE)
+            && enum_of(resolved.get(&ids::GLYPHTYPE)) == Some(1);
+        let sizing_type = if fallback_dpi_glyph {
+            0
+        } else {
+            sizing_override
+                .or_else(|| enum_of(resolved.get(&ids::SIZINGTYPE)))
+                .unwrap_or_else(|| if margins.is_zero() { 0 } else { 1 })
+        };
 
         match sizing_type {
             0 => {
@@ -826,6 +911,103 @@ impl Scene {
                 }
             }
         }
+        drop(cache);
+
+        // If the part declares an IMAGEGLYPH overlay (e.g. Combobox.DROPDOWNBUTTONRIGHT
+        // has IMAGEFILE for the button background + IMAGEFILE1..7 for the DPI chevron),
+        // draw the glyph centered at TRUESIZE on top of the background.
+        if cache_key >= 0 && enum_of(resolved.get(&ids::GLYPHTYPE)) == Some(1) {
+            let glyph_id = resolved
+                .get(&ids::GLYPHIMAGEFILE)
+                .and_then(|p| image_id_of(p))
+                .filter(|&id| style.image(id).is_some())
+                .or_else(|| {
+                    if resolved.contains_key(&ids::IMAGEFILE) {
+                        [ids::IMAGEFILE1, ids::IMAGEFILE2, ids::IMAGEFILE3]
+                            .iter()
+                            .find_map(|k| resolved.get(k).and_then(|p| image_id_of(p)).filter(|&id| id != cache_key && style.image(id).is_some()))
+                    } else {
+                        None
+                    }
+                });
+            if let Some(gid) = glyph_id {
+                self.draw_glyph_bitmap(style, resolved, gid, state_id, rect, alpha);
+                used.push(ids::GLYPHIMAGEFILE);
+            }
+        }
+        true
+    }
+
+    /// Draws only the glyph image (GLYPHIMAGEFILE or DPI IMAGEFILE1) of a part
+    /// centered at natural TRUESIZE, without painting its background IMAGEFILE.
+    pub fn draw_glyph_only(
+        &mut self,
+        style: &VisualStyle,
+        class_name: &str,
+        part_id: i32,
+        state_id: i32,
+        rect: Rect,
+    ) -> bool {
+        let resolved = style.effective_prop_map(class_name, part_id, state_id);
+        let alpha = int_of(resolved.get(&ids::ALPHALEVEL)).unwrap_or(255).clamp(0, 255) as u8;
+        let glyph_id = resolved
+            .get(&ids::GLYPHIMAGEFILE)
+            .and_then(|p| image_id_of(p))
+            .filter(|&id| style.image(id).is_some())
+            .or_else(|| {
+                [ids::IMAGEFILE1, ids::IMAGEFILE2, ids::IMAGEFILE3]
+                    .iter()
+                    .find_map(|k| resolved.get(k).and_then(|p| image_id_of(p)).filter(|&id| style.image(id).is_some()))
+            });
+        let Some(gid) = glyph_id else {
+            return false;
+        };
+        self.draw_glyph_bitmap(style, &resolved, gid, state_id, rect, alpha)
+    }
+
+    fn draw_glyph_bitmap(
+        &mut self,
+        style: &VisualStyle,
+        resolved: &BTreeMap<i32, &StyleProperty>,
+        glyph_id: i32,
+        state_id: i32,
+        rect: Rect,
+        alpha: u8,
+    ) -> bool {
+        if !self.image_cache.lock().unwrap().contains_key(&glyph_id) {
+            let Some(data) = style.image(glyph_id) else {
+                return false;
+            };
+            let Ok(bitmap) = decode_png(data) else {
+                return false;
+            };
+            self.image_cache.lock().unwrap().insert(glyph_id, bitmap);
+        }
+        let cache = self.image_cache.lock().unwrap();
+        let Some(bitmap) = cache.get(&glyph_id) else {
+            return false;
+        };
+        let count = int_of(resolved.get(&ids::IMAGECOUNT)).unwrap_or(1).max(1);
+        let vertical = enum_of(resolved.get(&ids::IMAGELAYOUT)).unwrap_or(0) == 0;
+        let src = if count > 1 {
+            let index = if state_id > 0 { (state_id - 1).min(count - 1) } else { 0 };
+            if vertical {
+                let slice = (bitmap.height as i32 / count).max(1);
+                Rect::new(0, slice * index, bitmap.width as i32, slice * (index + 1))
+            } else {
+                let slice = (bitmap.width as i32 / count).max(1);
+                Rect::new(slice * index, 0, slice * (index + 1), bitmap.height as i32)
+            }
+        } else {
+            Rect::new(0, 0, bitmap.width as i32, bitmap.height as i32)
+        };
+        let dst = Rect::new(
+            rect.left + (rect.width() - src.width()) / 2,
+            rect.top + (rect.height() - src.height()) / 2,
+            rect.left + (rect.width() - src.width()) / 2 + src.width(),
+            rect.top + (rect.height() - src.height()) / 2 + src.height(),
+        );
+        self.canvas.draw_bitmap_from(bitmap, src, dst, alpha, false);
         true
     }
 
@@ -957,4 +1139,25 @@ mod tests {
         assert_eq!(scene.region_at(30, 30).unwrap().class, "A");
         assert!(scene.region_at(80, 80).is_none());
     }
+}
+
+fn resolve_existing_image_id(
+    style: &VisualStyle,
+    resolved: &BTreeMap<i32, &StyleProperty>,
+) -> Option<i32> {
+    for key in [
+        ids::IMAGEFILE,
+        ids::IMAGEFILE1,
+        ids::IMAGEFILE2,
+        ids::IMAGEFILE3,
+        ids::IMAGEFILE4,
+        ids::IMAGEFILE5,
+    ] {
+        if let Some(id) = resolved.get(&key).and_then(|p| image_id_of(p)) {
+            if style.image(id).is_some() {
+                return Some(id);
+            }
+        }
+    }
+    None
 }
