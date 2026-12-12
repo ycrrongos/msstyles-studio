@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::render::scene::ImageCache;
-use crate::render::scenes::{controls_scene_with_cache, window_scene_with_cache};
+use crate::render::scenes::{controls_scene_with_cache, explorer_scene_with_cache, taskbar_scene_with_cache, window_scene_with_cache};
 use crate::render::ui::UiState;
 use crate::render::Scene;
 use crate::web;
@@ -17,12 +17,16 @@ use crate::VisualStyle;
 pub enum SceneKind {
     Window,
     Controls,
+    Taskbar,
+    Explorer,
 }
 
 impl SceneKind {
     pub fn from_name(name: &str) -> SceneKind {
         match name {
             "window" => SceneKind::Window,
+            "taskbar" => SceneKind::Taskbar,
+            "explorer" => SceneKind::Explorer,
             _ => SceneKind::Controls,
         }
     }
@@ -31,6 +35,8 @@ impl SceneKind {
         match self {
             SceneKind::Window => "window",
             SceneKind::Controls => "controls",
+            SceneKind::Taskbar => "taskbar",
+            SceneKind::Explorer => "explorer",
         }
     }
 }
@@ -48,6 +54,7 @@ impl Session {
     pub fn new(style: VisualStyle, path: String) -> Session {
         let has_dwm = style.class_by_name("DWMWindow").is_some();
         let mut ui = UiState::demo_defaults();
+        ui.set_transparent_bg(true);
         ui.set_frame(if has_dwm {
             crate::render::ui::FrameStyle::Modern
         } else {
@@ -69,6 +76,8 @@ impl Session {
         self.scene = match self.kind {
             SceneKind::Window => window_scene_with_cache(&self.style, &self.ui, Arc::clone(&self.image_cache)),
             SceneKind::Controls => controls_scene_with_cache(&self.style, &self.ui, Arc::clone(&self.image_cache)),
+            SceneKind::Taskbar => taskbar_scene_with_cache(&self.style, &self.ui, Arc::clone(&self.image_cache)),
+            SceneKind::Explorer => explorer_scene_with_cache(&self.style, &self.ui, Arc::clone(&self.image_cache)),
         };
     }
 
@@ -111,12 +120,13 @@ impl Session {
         let preview = web::preview_json(&self.scene).unwrap_or_else(|e| format!("{{\"error\":{}}}", web::json_str(&e)));
         let inspect = self.inspect_json().unwrap_or_else(|| "null".to_string());
         format!(
-            "{{\"preview\":{},\"inspect\":{},\"scene\":{},\"frame\":{},\"preset\":{},\"metrics\":{},\"widget\":{}}}",
+            "{{\"preview\":{},\"inspect\":{},\"scene\":{},\"frame\":{},\"preset\":{},\"windowActive\":{},\"metrics\":{},\"widget\":{}}}",
             preview,
             inspect,
             web::json_str(self.kind.as_str()),
             web::json_str(self.ui.frame_style().as_str()),
             web::json_str(self.ui.modern_preset().as_str()),
+            self.ui.window_active(),
             web::json_str(
                 &crate::render::frame::metrics(&self.style, self.ui.modern_preset()).label
             ),
@@ -242,6 +252,14 @@ impl Session {
             "preset" => {
                 let preset = crate::render::frame::ModernPreset::from_name(value.unwrap_or("auto"));
                 self.ui.set_modern_preset(preset)
+            }
+            "active" => {
+                let active = matches!(value.unwrap_or("true"), "true" | "1" | "active");
+                self.ui.set_window_active(active)
+            }
+            "transparent" => {
+                let tr = matches!(value.unwrap_or("true"), "true" | "1");
+                self.ui.set_transparent_bg(tr)
             }
             _ => false,
         };

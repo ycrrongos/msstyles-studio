@@ -103,14 +103,19 @@ fn detected_name(platform: Platform) -> &'static str {
 fn detect(style: &VisualStyle) -> FrameMetrics {
     let caption_metric = system_int(style, 1205).unwrap_or(22);
     let border = system_int(style, 1201).unwrap_or(1).clamp(0, 4);
-    let (button_w, button_h) = atlas_button(style).unwrap_or((46, 30));
+    let min_cap = if style.platform == Platform::Win11 { 32 } else { 30 };
+    let caption_height = (caption_metric + 8).max(min_cap);
+    // DWM logical caption button width is 46px on Win10/11; the atlas slice
+    // width includes CONTENTMARGINS outset (e.g. 46 + 1 + 2 = 49 for Close).
+    let (atlas_w, _) = atlas_button(style).unwrap_or((46, caption_height));
+    let button_w = if atlas_w >= 40 && atlas_w <= 54 { 46 } else { atlas_w.clamp(32, 60) };
     let radius = if style.platform == Platform::Win11 { 8 } else { 0 };
     FrameMetrics {
         radius,
         border,
-        caption_height: (caption_metric + 8).max(button_h + 6).max(30),
+        caption_height,
         button_w,
-        button_h,
+        button_h: caption_height,
         shadow: true,
         label: String::new(),
     }
