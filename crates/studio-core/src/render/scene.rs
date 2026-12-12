@@ -48,8 +48,17 @@ pub mod ids {
     /// `ATLASIMAGE` / `IMAGEATLAS` (8000 / 213): id of the STREAM atlas.
     pub const ATLASIMAGE: i32 = 8000;
     pub const IMAGEATLAS: i32 = 213;
+    pub const MENU: i32 = 1605;
     pub const WINDOW: i32 = 1606;
+    pub const MENUTEXT: i32 = 1608;
+    pub const WINDOWTEXT: i32 = 1609;
+    pub const HIGHLIGHTTEXT: i32 = 1615;
     pub const BTNSHADOW: i32 = 1617;
+    pub const GRAYTEXT: i32 = 1618;
+    pub const BTNTEXT: i32 = 1619;
+    pub const MENUHILIGHT: i32 = 1630;
+    pub const TRANSPARENTCOLOR: i32 = 3809;
+    pub const GLYPHTEXTCOLOR: i32 = 3819;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -353,7 +362,7 @@ impl Scene {
             };
             self.image_cache.lock().unwrap().insert(image_id, bitmap);
         }
-        let key_color = match resolved.get(&2202).map(|p| &p.value) {
+        let key_color = match resolved.get(&ids::TRANSPARENTCOLOR).map(|p| &p.value) {
             Some(PropValue::Color(color)) => Some(*color),
             _ => None,
         };
@@ -396,6 +405,29 @@ impl Scene {
                     }
                 }
                 self.canvas.draw_bitmap_from(&keyed, source, rect, alpha, false);
+            }
+        }
+        if enum_of(resolved.get(&ids::GLYPHTYPE)) == Some(1) {
+            let glyph_id = resolved
+                .get(&ids::GLYPHIMAGEFILE)
+                .and_then(|p| image_id_of(p))
+                .filter(|&id| style.image(id).is_some())
+                .or_else(|| {
+                    if resolved.contains_key(&ids::IMAGEFILE) {
+                        [ids::IMAGEFILE1, ids::IMAGEFILE2, ids::IMAGEFILE3]
+                            .iter()
+                            .find_map(|k| {
+                                resolved
+                                    .get(k)
+                                    .and_then(|p| image_id_of(p))
+                                    .filter(|&id| id != image_id && style.image(id).is_some())
+                            })
+                    } else {
+                        None
+                    }
+                });
+            if let Some(gid) = glyph_id {
+                self.draw_glyph_bitmap(style, &resolved, gid, state_id, rect, alpha);
             }
         }
         self.push_region(style, class_name, part_id, state_id, rect, widget);
@@ -634,10 +666,8 @@ impl Scene {
         }
         seen.then_some(max.saturating_sub(min))
     }
-    /// Draws a part by repeating its state slice along one axis (scrollbar
-    /// tracks). Some themes use a 1 px gradient (Aero), others a chevron
-    /// pattern (MaoyuNing); repeating keeps both looking like Windows instead of
-    /// stretching one slice across the whole track.
+    /// Draws a part with `SIZINGTYPE == TILE` (2) by repeating its state slice
+    /// along the track axis while respecting `SIZINGMARGINS`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_image_tiled(
         &mut self,
