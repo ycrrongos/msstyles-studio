@@ -93,6 +93,7 @@
               <button class="seg" data-scene="window">独立窗口</button>
               <button class="seg" data-scene="explorer">文件资源管理器</button>
               <button class="seg" data-scene="taskbar">开始菜单与任务栏</button>
+              <button id="btn-new-win" class="btn ghost xs" title="在桌面上同时打开一个新窗口（便于多窗口重叠与激活/非激活对比测试）">+ 新窗口</button>
             </div>
             <div class="tool-group">
               <span class="lbl">边框</span>
@@ -157,6 +158,9 @@
                 <h2>欢迎使用 msstyles Studio</h2>
                 <p>从左侧文件浏览器打开任意 <code>.msstyles</code> 主题文件，即可在真实桌面壁纸与图标上拖动窗口、切换激活/非激活、开启 OpenGlass 实时玻璃预览，并制作 .theme 与打包完整主题包。</p>
               </div>
+              <!-- Secondary Simultaneous Windows Layer -->
+              <div id="multi-win-layer" class="multi-win-layer"></div>
+
               <div id="stage-wrap" class="stage-wrap hidden">
                 <div id="openglass-layer" class="openglass-layer hidden">
                   <div class="og-blur"></div>
@@ -170,27 +174,45 @@
                 <canvas id="preview-canvas"></canvas>
                 <div id="text-layer" class="text-layer"></div>
                 <div id="hover-box" class="hover-box hidden"></div>
+                <div id="resize-handles" class="resize-handles">
+                  <div class="rh rh-n" data-dir="n"></div>
+                  <div class="rh rh-s" data-dir="s"></div>
+                  <div class="rh rh-e" data-dir="e"></div>
+                  <div class="rh rh-w" data-dir="w"></div>
+                  <div class="rh rh-ne" data-dir="ne"></div>
+                  <div class="rh rh-nw" data-dir="nw"></div>
+                  <div class="rh rh-se" data-dir="se"></div>
+                  <div class="rh rh-sw" data-dir="sw"></div>
+                </div>
               </div>
+              <div id="resize-ghost" class="resize-ghost hidden"></div>
 
-              <!-- Unified Real Windows Start Menu Popup -->
+              <!-- Authentic StartIsBack++ / StartAllBack Two-Column StartPanel -->
               <div id="win-start-menu" class="win-start-menu hidden">
                 <div class="wsm-glass-bg"></div>
+                <div id="wsm-userpic" class="wsm-userpic" title="StartPanel · USERPICTURE (Part 10)">
+                  <div class="wsm-avatar-inner">👤</div>
+                </div>
+                <div id="wsm-userpane" class="wsm-userpane">
+                  <span class="wsm-username">Administrator</span>
+                  <span id="wsm-sib-badge" class="wsm-sib-badge" title="按 StartIsBack++ / StartPanel 主题结构实时渲染">StartPanel</span>
+                </div>
                 <div class="wsm-body">
-                  <div class="wsm-left">
-                    <div class="wsm-app-list" id="wsm-app-list">
-                      <button class="wsm-item" data-launch-scene="controls">
+                  <div id="wsm-left" class="wsm-left">
+                    <div class="wsm-program-list" id="wsm-app-list">
+                      <button class="wsm-item" data-launch-scene="controls" data-new-win="false">
                         <span class="wsm-ico">🎛️</span>
                         <span class="wsm-lbl"><b>控件预览</b><small>Control Preview</small></span>
                       </button>
-                      <button class="wsm-item" data-launch-scene="explorer">
+                      <button class="wsm-item" data-launch-scene="explorer" data-new-win="true">
                         <span class="wsm-ico">📁</span>
-                        <span class="wsm-lbl"><b>文件资源管理器</b><small>Windows Explorer</small></span>
+                        <span class="wsm-lbl"><b>文件资源管理器</b><small>新开窗口 · Explorer</small></span>
                       </button>
-                      <button class="wsm-item" data-launch-scene="window">
+                      <button class="wsm-item" data-launch-scene="window" data-new-win="true">
                         <span class="wsm-ico">🪟</span>
-                        <span class="wsm-lbl"><b>窗口框架测试</b><small>DWMWindow / Window</small></span>
+                        <span class="wsm-lbl"><b>窗口框架测试</b><small>新开窗口 · DWMWindow</small></span>
                       </button>
-                      <div class="wsm-sep"></div>
+                      <div id="wsm-prog-sep" class="wsm-sep"></div>
                       <button class="wsm-item" data-wsm-action="openglass">
                         <span class="wsm-ico">✨</span>
                         <span class="wsm-lbl"><b>OpenGlass 玻璃设置</b><small>Aero 毛玻璃与注册表</small></span>
@@ -199,63 +221,81 @@
                         <span class="wsm-ico">🎨</span>
                         <span class="wsm-lbl"><b>个性化与主题打包</b><small>.theme 与 .zip 导出</small></span>
                       </button>
-                      <button class="wsm-item" data-wsm-action="reset">
-                        <span class="wsm-ico">🔄</span>
-                        <span class="wsm-lbl"><b>重置桌面与窗口</b><small>恢复默认位置和状态</small></span>
+                      <button class="wsm-item" data-wsm-action="shell-studio">
+                        <span class="wsm-ico">🧩</span>
+                        <span class="wsm-lbl"><b>开始菜单 / 任务栏工坊</b><small>StartIsBack++ 贴图编辑</small></span>
                       </button>
                     </div>
-                    <div class="wsm-search-wrap">
+                    <div class="wsm-all-programs hidden" id="wsm-all-programs">
+                      <div class="wsm-folder-hdr">📁 Windows 附件</div>
+                      <button class="wsm-item compact" data-launch-scene="controls" data-new-win="true"><span class="wsm-ico">🎛️</span><span class="wsm-lbl"><b>控件测试面板</b></span></button>
+                      <button class="wsm-item compact" data-launch-scene="window" data-new-win="true"><span class="wsm-ico">🪟</span><span class="wsm-lbl"><b>DWM 窗口框架测试</b></span></button>
+                      <button class="wsm-item compact" data-launch-scene="explorer" data-new-win="true"><span class="wsm-ico">📁</span><span class="wsm-lbl"><b>文件资源管理器</b></span></button>
+                      <div class="wsm-folder-hdr">📁 StartIsBack++ 选项</div>
+                      <button class="wsm-item compact" data-wsm-action="toggle-small-tb"><span class="wsm-ico">📏</span><span class="wsm-lbl"><b>切换小任务栏图标 (30px / 40px)</b></span></button>
+                      <button class="wsm-item compact" data-wsm-action="toggle-combine"><span class="wsm-ico">🗂️</span><span class="wsm-lbl"><b>切换任务栏按钮合并模式</b></span></button>
+                      <label class="wsm-item compact" style="cursor:pointer">
+                        <span class="wsm-ico">🔵</span>
+                        <span class="wsm-lbl"><b>加载自定义 3 态 Start Orb PNG...</b></span>
+                        <input id="sib-orb-upload" type="file" accept="image/png" hidden />
+                      </label>
+                    </div>
+                    <button id="wsm-more-btn" class="wsm-more-btn" title="StartPanel · MOREPROGRAMS (Part 2)">
+                      <span id="wsm-more-arrow" class="wsm-more-arrow">▸</span>
+                      <span id="wsm-more-lbl">所有程序</span>
+                    </button>
+                    <div id="wsm-openbox" class="wsm-search-wrap" title="StartPanel · OPENBOX (Part 15)">
                       <input id="wsm-search" class="wsm-search" type="text" placeholder="搜索程序和文件..." />
                     </div>
                   </div>
-                  <div class="wsm-right">
-                    <div class="wsm-user-tile">
-                      <div class="wsm-avatar">👤</div>
-                      <span class="wsm-username">Administrator</span>
+                  <div id="wsm-right" class="wsm-right">
+                    <div class="wsm-places-list">
+                      <button class="wsm-place" data-launch-scene="explorer" data-new-win="true">Administrator</button>
+                      <button class="wsm-place" data-launch-scene="explorer" data-new-win="true">文档</button>
+                      <button class="wsm-place" data-launch-scene="explorer" data-new-win="true">图片</button>
+                      <div id="wsm-place-sep-1" class="wsm-place-sep"></div>
+                      <button class="wsm-place" data-launch-scene="explorer" data-new-win="true">此电脑</button>
+                      <button class="wsm-place" data-launch-scene="controls" data-new-win="false">控制面板</button>
+                      <button class="wsm-place" data-wsm-action="themebuilder">个性化</button>
+                      <div id="wsm-place-sep-2" class="wsm-place-sep"></div>
+                      <button class="wsm-place" data-wsm-action="openglass">OpenGlass 配置</button>
+                      <button class="wsm-place" data-wsm-action="toggle-small-tb" id="wsm-opt-small">小任务栏图标：关</button>
+                      <button class="wsm-place" data-wsm-action="toggle-combine" id="wsm-opt-combine">任务栏合并：从不</button>
                     </div>
-                    <button class="wsm-place" data-launch-scene="explorer">此电脑</button>
-                    <button class="wsm-place" data-launch-scene="explorer">用户文档</button>
-                    <button class="wsm-place" data-launch-scene="controls">控制面板</button>
-                    <button class="wsm-place" data-wsm-action="themebuilder">个性化 (.theme)</button>
-                    <button class="wsm-place" data-wsm-action="openglass">OpenGlass 配置</button>
                     <div class="wsm-right-spacer"></div>
-                    <div class="wsm-power-row">
-                      <button class="wsm-power-btn" data-wsm-action="show-desktop" title="最小化全部窗口并查看桌面">显示桌面</button>
+                    <div id="wsm-logoff" class="wsm-logoff" title="StartPanel · LOGOFF (Part 8/9/19)">
+                      <div class="wsm-logoff-group">
+                        <button id="wsm-logoff-btn" class="wsm-power-btn" data-wsm-action="show-desktop" title="显示桌面（最小化全部窗口）">显示桌面</button>
+                        <button id="wsm-logoff-split" class="wsm-power-split" title="更多电源与桌面操作">▸</button>
+                      </div>
+                      <div id="wsm-power-menu" class="wsm-power-menu hidden">
+                        <button data-wsm-action="show-desktop">最小化全部窗口</button>
+                        <button data-wsm-action="cascade">层叠排列窗口</button>
+                        <button data-wsm-action="reset">重置桌面与窗口</button>
+                        <button data-wsm-action="close-all">关闭全部窗口</button>
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Unified Real Windows Taskbar -->
+              <!-- Authentic StartIsBack++ / StartAllBack Taskbar -->
               <div id="win-taskbar" class="win-taskbar">
                 <div class="wtb-bg" id="wtb-bg"></div>
                 <div class="wtb-inner">
-                  <button id="tb-start-btn" class="wtb-start" title="开始 (点击打开/关闭开始菜单)">
+                  <button id="tb-start-btn" class="wtb-start" title="开始 (StartIsBack++ TaskbarPearl / Orb)">
                     <span class="wtb-start-glyph">⊞</span>
                   </button>
-                  <div class="wtb-tasks" id="wtb-tasks">
-                    <button class="wtb-task active" data-tb-scene="controls" title="控件预览（点击激活 / 再次点击最小化）">
-                      <span class="wtb-task-ico">🎛️</span>
-                      <span class="wtb-task-lbl">控件预览</span>
-                    </button>
-                    <button class="wtb-task" data-tb-scene="explorer" title="文件资源管理器">
-                      <span class="wtb-task-ico">📁</span>
-                      <span class="wtb-task-lbl">资源管理器</span>
-                    </button>
-                    <button class="wtb-task" data-tb-scene="window" title="窗口框架">
-                      <span class="wtb-task-ico">🪟</span>
-                      <span class="wtb-task-lbl">窗口框架</span>
-                    </button>
-                  </div>
-                  <div class="wtb-tray">
+                  <div class="wtb-tasks" id="wtb-tasks"></div>
+                  <div class="wtb-tray" id="wtb-tray">
                     <button id="tb-og-pill" class="wtb-tray-btn" title="快速开关 OpenGlass 玻璃效果">✨</button>
                     <span class="wtb-tray-ico" title="网络：已连接">🌐</span>
                     <span class="wtb-tray-ico" title="音量：100%">🔊</span>
-                    <div class="wtb-clock" id="wtb-clock" title="系统时间">
+                    <div class="wtb-clock" id="wtb-clock" title="TrayNotify::Clock">
                       <span id="wtb-time">12:00</span>
                       <span id="wtb-date">2026/12/12</span>
                     </div>
-                    <button id="tb-show-desktop" class="wtb-show-desktop" title="显示桌面（最小化/还原窗口）"></button>
+                    <button id="tb-show-desktop" class="wtb-show-desktop" title="TaskbarShowDesktop（显示桌面）"></button>
                   </div>
                 </div>
               </div>
@@ -490,6 +530,7 @@
                 <span id="cb-props-title">属性详情</span>
                 <button id="cb-save" class="btn primary xs hidden">保存修改</button>
               </div>
+              <div id="cb-preview" class="ins-preview hidden"></div>
               <div id="cb-props" class="list-scroll props-list"></div>
             </div>
           </div>
@@ -701,6 +742,8 @@
         </div>
 
         <div id="ins-states" class="ins-states hidden"></div>
+
+        <div id="ins-preview" class="ins-preview hidden"></div>
 
         <div class="ins-filter-bar">
           <input id="ins-search" class="input xs" type="search" placeholder="筛选属性名 / 类型..." />
