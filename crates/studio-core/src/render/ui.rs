@@ -113,6 +113,8 @@ pub struct UiState {
     edit_focus: Option<String>,
     frame: FrameStyle,
     modern_preset: ModernPreset,
+    window_active: bool,
+    transparent_bg: bool,
     inspect: Option<String>,
     forced_state: Option<i32>,
     drag: Option<(String, Drag)>,
@@ -146,6 +148,8 @@ impl Default for UiState {
             edit_focus: None,
             frame: FrameStyle::Basic,
             modern_preset: ModernPreset::Auto,
+            window_active: true,
+            transparent_bg: false,
             inspect: None,
             forced_state: None,
             drag: None,
@@ -221,6 +225,32 @@ impl UiState {
             false
         } else {
             self.modern_preset = preset;
+            true
+        }
+    }
+
+    pub fn window_active(&self) -> bool {
+        self.window_active
+    }
+
+    pub fn set_window_active(&mut self, active: bool) -> bool {
+        if self.window_active == active {
+            false
+        } else {
+            self.window_active = active;
+            true
+        }
+    }
+
+    pub fn transparent_bg(&self) -> bool {
+        self.transparent_bg
+    }
+
+    pub fn set_transparent_bg(&mut self, transparent: bool) -> bool {
+        if self.transparent_bg == transparent {
+            false
+        } else {
+            self.transparent_bg = transparent;
             true
         }
     }
@@ -337,8 +367,16 @@ impl UiState {
 
     pub fn reset(&mut self) {
         let inspect = self.inspect.clone();
+        let frame = self.frame;
+        let preset = self.modern_preset;
+        let active = self.window_active;
+        let transparent = self.transparent_bg;
         *self = UiState::demo_defaults();
         self.inspect = inspect;
+        self.frame = frame;
+        self.modern_preset = preset;
+        self.window_active = active;
+        self.transparent_bg = transparent;
     }
 
     /// Pointer moved. Returns true when a redraw is needed.

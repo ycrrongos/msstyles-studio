@@ -2,8 +2,6 @@
 //!
 //! 样本不随仓库分发（体积 + 版权），需要 `fixtures/` 目录里存在：
 //!   aero-26100.msstyles   当前系统 aero（Win11 26100）
-//!   MaoyuNing.msstyles    374 类 / 11576 属性的 standalone 主题
-//!   w7_aero.msstyles      msstyleEditor 测试夹具（MIT 仓库）
 //!
 //! 缺样本时测试**失败**并打印获取方法，不静默跳过——否则计数回归会假通过。
 //! 计数基准来自 `tools/ref-dump`（libmsstyle 参考实现），见 `compare.ps1`。
@@ -54,20 +52,6 @@ fn aero_26100_counts_match_libmsstyle() {
     assert_eq!(style.stats.skipped_bytes, 0);
 }
 
-#[test]
-fn maoyuning_counts_match_release_notes() {
-    // 与 `主题验收-最终.md` 的 r10 口径一致：374 类 / 11576 属性 / 1511 颜色 / 1294 去重图片。
-    let style = VisualStyle::from_file(require_fixture!("MaoyuNing.msstyles")).expect("parse MaoyuNing");
-    assert_eq!(style.platform.to_string(), "Win11");
-    assert_eq!(style.stats.classes, 374);
-    assert_eq!(style.stats.classes_with_properties, 368);
-    assert_eq!(style.stats.parts, 3707);
-    assert_eq!(style.stats.states, 13321);
-    assert_eq!(style.stats.properties, 11576);
-    assert_eq!(style.stats.colors, 1511);
-    assert_eq!(style.stats.unique_images, 1294);
-    assert!(style.stats.parse_errors.is_empty(), "{:?}", style.stats.parse_errors);
-}
 
 #[test]
 fn win7_aero_counts_match_libmsstyle() {

@@ -83,7 +83,19 @@ pub fn preview_json(scene: &Scene) -> Result<String, String> {
             json_str(align)
         );
     }
-    out.push_str("]}");
+    out.push_str("],\"windowRect\":");
+    if let Some(r) = scene.window_rect {
+        let _ = write!(out, "{{\"x\":{},\"y\":{},\"w\":{},\"h\":{}}}", r.left, r.top, r.width(), r.height());
+    } else {
+        out.push_str("null");
+    }
+    out.push_str(",\"captionRect\":");
+    if let Some(r) = scene.caption_rect {
+        let _ = write!(out, "{{\"x\":{},\"y\":{},\"w\":{},\"h\":{}}}", r.left, r.top, r.width(), r.height());
+    } else {
+        out.push_str("null");
+    }
+    out.push('}');
     Ok(out)
 }
 
@@ -175,7 +187,13 @@ pub fn samples_json(fixtures_dir: &Path) -> String {
         let mut found: Vec<std::path::PathBuf> = dir
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("msstyles")))
+            .filter(|p| {
+                if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("msstyles")) {
+                    return false;
+                }
+                let stem = p.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                stem == "aero" || stem == "aerolite" || stem.starts_with("aero-") || stem.starts_with("aerolite-")
+            })
             .collect();
         found.sort();
         for path in found {

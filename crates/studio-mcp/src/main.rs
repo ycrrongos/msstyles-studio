@@ -13,7 +13,7 @@ use studio_core::json::{self, Json};
 use studio_core::render::frame::ModernPreset;
 use studio_core::render::image::{decode_png, encode_png, Bitmap};
 use studio_core::render::ui::FrameStyle;
-use studio_core::render::{controls_scene, window_scene, UiState};
+use studio_core::render::{controls_scene, explorer_scene, taskbar_scene, window_scene, UiState};
 use studio_core::resource::{self, ResourceName};
 use studio_core::vista::propstream::PropValue;
 use studio_core::web::json_str;
@@ -149,6 +149,7 @@ fn dispatch_tool(name: &str, args: Option<&Json>) -> Result<String, String> {
         "replace_image" => tool_replace_image(args),
         "batch_tint_images" => tool_batch_tint_images(args),
         "render_preview" => tool_render_preview(args),
+        "inspect_shell_style" => tool_inspect_shell_style(args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -501,6 +502,86 @@ fn tool_batch_tint_images(args: Option<&Json>) -> Result<String, String> {
     ))
 }
 
+
+fn tool_inspect_shell_style(args: Option<&Json>) -> Result<String, String> {
+    let path = arg_str(args, "path")?;
+    let style = VisualStyle::from_file(path).map_err(|e| e.to_string())?;
+    let targets: &[(&str, &str, i32)] = &[
+        ("taskbarBg", "TaskBar2::TaskBar", 1),
+        ("taskbarBgComposited", "TaskBar2Composited::TaskBar", 1),
+        ("taskbarBgVert", "TaskBar2::TaskBar", 2),
+        ("taskbarBgVertComposited", "TaskBar2Composited::TaskBar", 2),
+        ("taskButton", "TaskBand2", 5),
+        ("taskProgress", "TaskBand2", 9),
+        ("startOrb", "TaskbarPearl", 1),
+        ("startProgramList", "StartPanel", 4),
+        ("startProgramListComposited", "StartPanelComposited::StartPanel", 4),
+        ("startMorePrograms", "StartPanel", 2),
+        ("startPlaceList", "StartPanel", 6),
+        ("startPlaceListComposited", "StartPanelComposited::StartPanel", 6),
+        ("startUserPicture", "StartPanel", 10),
+        ("startSearchBox", "StartPanel", 15),
+        ("startLogoff", "StartPanel", 8),
+        ("startLogoffButton", "StartPanel", 9),
+        ("startLogoffDropdown", "StartPanel", 19),
+        ("trayNotifyBg", "TrayNotifyHoriz::TrayNotify", 1),
+        ("trayClock", "TrayNotify::Clock", 1),
+        ("showDesktop", "ShowDesktop::Button", 0),
+    ];
+
+    let mut out = String::from("{\"compatibleWith\":[\"Windows 7\",\"StartIsBack++ (Win10)\",\"StartAllBack (Win11)\"],\"parts\":[");
+    let mut first = true;
+    for (slot, class_name, part_id) in targets {
+        let Some(cls) = style.class_by_name(class_name) else { continue; };
+        let Some(part) = cls.parts.get(part_id) else { continue; };
+        let mut props = Vec::new();
+        for st_id in [0, 1] {
+            if let Some(st) = part.states.get(&st_id) {
+                for &idx in &st.properties { if let Some(pr) = style.properties.get(idx) { props.push(pr); } }
+            }
+        }
+        let mut img_ids: Vec<i32> = Vec::new();
+        let mut img_count: i32 = 1;
+        let mut text_color = String::new();
+        for p in &props {
+            match p.header.name_id {
+                3001..=3008 => {
+                    if let studio_core::vista::propstream::PropValue::Image(id) | studio_core::vista::propstream::PropValue::Int(id) = p.value {
+                        if !img_ids.contains(&id) { img_ids.push(id); }
+                    }
+                }
+                2401 => {
+                    if let studio_core::vista::propstream::PropValue::Int(c) = p.value {
+                        img_count = c;
+                    }
+                }
+                3803 => {
+                    if let studio_core::vista::propstream::PropValue::Color(c) = p.value {
+                        text_color = c.to_hex();
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !first { out.push(','); }
+        first = false;
+        let ids_json = img_ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        let _ = write!(
+            out,
+            "{{\"slot\":{},\"class\":{},\"part\":{},\"partName\":{},\"imageIds\":[{}],\"imageCount\":{},\"textColor\":{}}}",
+            json_str(slot),
+            json_str(class_name),
+            part_id,
+            json_str(&part.name),
+            ids_json,
+            img_count,
+            json_str(&text_color)
+        );
+    }
+    out.push_str("]}");
+    Ok(out)
+}
+
 fn tool_render_preview(args: Option<&Json>) -> Result<String, String> {
     let path = arg_str(args, "path")?;
     let out_path = arg_str(args, "outputPath")?;
@@ -515,6 +596,10 @@ fn tool_render_preview(args: Option<&Json>) -> Result<String, String> {
 
     let scene = if scene_name.eq_ignore_ascii_case("window") {
         window_scene(&style, &ui)
+    } else if scene_name.eq_ignore_ascii_case("taskbar") {
+        taskbar_scene(&style, &ui)
+    } else if scene_name.eq_ignore_ascii_case("explorer") {
+        explorer_scene(&style, &ui)
     } else {
         controls_scene(&style, &ui)
     };
@@ -579,6 +664,7 @@ fn tools_list_json() -> String {
       {"name":"export_image","description":"Export an IMAGE or STREAM (DWM atlas) resource as a straight-alpha PNG to disk for inspection or editing.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"id":{"type":"integer"},"kind":{"type":"string","enum":["IMAGE","STREAM"],"default":"IMAGE"},"outputPath":{"type":"string"}},"required":["path","id","outputPath"]}},
       {"name":"replace_image","description":"Replace an IMAGE or STREAM resource in a .msstyles file from a straight-alpha PNG file on disk (auto-premultiplies alpha and rebuilds PE .rsrc).","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"id":{"type":"integer"},"kind":{"type":"string","enum":["IMAGE","STREAM"],"default":"IMAGE"},"inputPngPath":{"type":"string"}},"required":["path","id","inputPngPath"]}},
       {"name":"batch_tint_images","description":"Batch-tint multiple IMAGE or STREAM resources toward a target hex color in a single atomic PE resource rebuild.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}},"tintColor":{"type":"string"},"strength":{"type":"number","default":0.5},"kind":{"type":"string","enum":["IMAGE","STREAM"],"default":"IMAGE"}},"required":["path","ids","tintColor"]}},
-      {"name":"render_preview","description":"Render a live preview PNG of the .msstyles theme (controls or window scene; modern or basic frame; auto/win10/win11/win8 preset).","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"outputPath":{"type":"string"},"scene":{"type":"string","enum":["controls","window"],"default":"controls"},"frame":{"type":"string","enum":["modern","basic"],"default":"modern"},"preset":{"type":"string","enum":["auto","win10","win11","win8"],"default":"auto"}},"required":["path","outputPath"]}}
+      {"name":"inspect_shell_style","description":"Inspect Start Menu and Taskbar classes, image IDs, frame counts, and text colors for Windows 7, StartIsBack++ (Win10), and StartAllBack (Win11) styling.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"description":"Absolute path to the .msstyles file"}},"required":["path"]}},
+      {"name":"render_preview","description":"Render a live preview PNG of the .msstyles theme (controls, window, or taskbar Start Menu + Taskbar scene; modern or basic frame; auto/win10/win11/win8 preset).","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"outputPath":{"type":"string"},"scene":{"type":"string","enum":["controls","window","explorer","taskbar"],"default":"controls"},"frame":{"type":"string","enum":["modern","basic"],"default":"modern"},"preset":{"type":"string","enum":["auto","win10","win11","win8"],"default":"auto"}},"required":["path","outputPath"]}}
     ]}"#.lines().map(str::trim).collect::<Vec<_>>().join("")
 }
