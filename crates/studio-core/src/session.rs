@@ -81,6 +81,34 @@ impl Session {
         };
     }
 
+    /// Renders an independent window instance (for multi-window desktop simulation)
+    /// using the current frame style, preset, and shared image cache without
+    /// mutating the primary interactive session state.
+    pub fn render_detached(
+        &self,
+        kind: SceneKind,
+        width: Option<i32>,
+        height: Option<i32>,
+        active: bool,
+        maximized: bool,
+    ) -> Scene {
+        let mut ui = UiState::demo_defaults();
+        ui.set_transparent_bg(true);
+        ui.set_frame(self.ui.frame_style());
+        ui.set_modern_preset(self.ui.modern_preset());
+        ui.set_window_active(active);
+        ui.set_window_maximized(maximized);
+        if let (Some(w), Some(h)) = (width, height) {
+            ui.set_window_size(Some((w.clamp(320, 2400), h.clamp(220, 1600))));
+        }
+        match kind {
+            SceneKind::Window => window_scene_with_cache(&self.style, &ui, Arc::clone(&self.image_cache)),
+            SceneKind::Controls => controls_scene_with_cache(&self.style, &ui, Arc::clone(&self.image_cache)),
+            SceneKind::Taskbar => taskbar_scene_with_cache(&self.style, &ui, Arc::clone(&self.image_cache)),
+            SceneKind::Explorer => explorer_scene_with_cache(&self.style, &ui, Arc::clone(&self.image_cache)),
+        }
+    }
+
     pub fn scene(&self) -> &Scene {
         &self.scene
     }
@@ -120,13 +148,14 @@ impl Session {
         let preview = web::preview_json(&self.scene).unwrap_or_else(|e| format!("{{\"error\":{}}}", web::json_str(&e)));
         let inspect = self.inspect_json().unwrap_or_else(|| "null".to_string());
         format!(
-            "{{\"preview\":{},\"inspect\":{},\"scene\":{},\"frame\":{},\"preset\":{},\"windowActive\":{},\"metrics\":{},\"widget\":{}}}",
+            "{{\"preview\":{},\"inspect\":{},\"scene\":{},\"frame\":{},\"preset\":{},\"windowActive\":{},\"windowMaximized\":{},\"metrics\":{},\"widget\":{}}}",
             preview,
             inspect,
             web::json_str(self.kind.as_str()),
             web::json_str(self.ui.frame_style().as_str()),
             web::json_str(self.ui.modern_preset().as_str()),
             self.ui.window_active(),
+            self.ui.window_maximized(),
             web::json_str(
                 &crate::render::frame::metrics(&self.style, self.ui.modern_preset()).label
             ),
@@ -256,6 +285,24 @@ impl Session {
             "active" => {
                 let active = matches!(value.unwrap_or("true"), "true" | "1" | "active");
                 self.ui.set_window_active(active)
+            }
+            "maximized" => {
+                let max = matches!(value.unwrap_or("false"), "true" | "1");
+                self.ui.set_window_maximized(max)
+            }
+            "resize" => {
+                let val = value.unwrap_or("");
+                if val.is_empty() || val == "auto" {
+                    self.ui.set_window_size(None)
+                } else if let Some((ws, hs)) = val.split_once('x') {
+                    if let (Ok(w), Ok(h)) = (ws.parse::<i32>(), hs.parse::<i32>()) {
+                        self.ui.set_window_size(Some((w.clamp(320, 2400), h.clamp(220, 1600))))
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
             }
             "transparent" => {
                 let tr = matches!(value.unwrap_or("true"), "true" | "1");

@@ -114,6 +114,8 @@ pub struct UiState {
     frame: FrameStyle,
     modern_preset: ModernPreset,
     window_active: bool,
+    window_maximized: bool,
+    window_size: Option<(i32, i32)>,
     transparent_bg: bool,
     inspect: Option<String>,
     forced_state: Option<i32>,
@@ -149,6 +151,8 @@ impl Default for UiState {
             frame: FrameStyle::Basic,
             modern_preset: ModernPreset::Auto,
             window_active: true,
+            window_maximized: false,
+            window_size: None,
             transparent_bg: false,
             inspect: None,
             forced_state: None,
@@ -238,6 +242,32 @@ impl UiState {
             false
         } else {
             self.window_active = active;
+            true
+        }
+    }
+
+    pub fn window_maximized(&self) -> bool {
+        self.window_maximized
+    }
+
+    pub fn set_window_maximized(&mut self, maximized: bool) -> bool {
+        if self.window_maximized == maximized {
+            false
+        } else {
+            self.window_maximized = maximized;
+            true
+        }
+    }
+
+    pub fn window_size(&self) -> Option<(i32, i32)> {
+        self.window_size
+    }
+
+    pub fn set_window_size(&mut self, size: Option<(i32, i32)>) -> bool {
+        if self.window_size == size {
+            false
+        } else {
+            self.window_size = size;
             true
         }
     }
