@@ -11,12 +11,12 @@
   // 1. Default SVG Icons for the 5 Classic Windows Desktop Icons
   // =========================================================================
   const DEFAULT_ICON_SVGS = {
-    computer: `<svg viewBox="0 0 48 48" fill="none"><rect x="4" y="7" width="40" height="27" rx="2.5" fill="#1e293b" stroke="#60a5fa" stroke-width="2"/><rect x="7" y="10" width="34" height="21" rx="1" fill="url(#pcg)"/><path d="M18 35h12l2 5H16l2-5z" fill="#94a3b8"/><rect x="13" y="39" width="22" height="3" rx="1.5" fill="#cbd5e1"/><defs><linearGradient id="pcg" x1="7" y1="10" x2="41" y2="31" gradientUnits="userSpaceOnUse"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#2563eb"/></linearGradient></defs></svg>`,
-    user: `<svg viewBox="0 0 48 48" fill="none"><path d="M6 12a3 3 0 0 1 3-3h10l3 4h17a3 3 0 0 1 3 3v21a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3V12z" fill="#f59e0b" stroke="#fcd34d" stroke-width="1.5"/><circle cx="24" cy="23" r="5" fill="#fff7ed"/><path d="M15 35c0-4.2 4-7 9-7s9 2.8 9 7" fill="#fff7ed"/></svg>`,
-    network: `<svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="21" r="13" fill="#0ea5e9" stroke="#bae6fd" stroke-width="2"/><ellipse cx="24" cy="21" rx="6" ry="13" stroke="#e0f2fe" stroke-width="1.6"/><path d="M11 21h26M14 14h20M14 28h20" stroke="#e0f2fe" stroke-width="1.4"/><path d="M24 34v5M14 39h20" stroke="#94a3b8" stroke-width="2.5" stroke-linecap="round"/><rect x="20" y="36.5" width="8" height="5" rx="1" fill="#38bdf8"/></svg>`,
-    recycle_empty: `<svg viewBox="0 0 48 48" fill="none"><path d="M12 13h24l-2.6 27a2.5 2.5 0 0 1-2.5 2.2H17.1a2.5 2.5 0 0 1-2.5-2.2L12 13z" fill="rgba(226,232,240,0.88)" stroke="#94a3b8" stroke-width="1.8"/><rect x="10" y="9" width="28" height="4" rx="1.5" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1.4"/><path d="M18 19v17M24 19v17M30 19v17" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-    recycle_full: `<svg viewBox="0 0 48 48" fill="none"><path d="M14 11l5-4 6 3 6-2 4 4" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.4"/><path d="M12 13h24l-2.6 27a2.5 2.5 0 0 1-2.5 2.2H17.1a2.5 2.5 0 0 1-2.5-2.2L12 13z" fill="rgba(203,213,225,0.92)" stroke="#64748b" stroke-width="1.8"/><path d="M16 18l4 3-3 5 6 2 5-4-2-5z" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/><rect x="10" y="10" width="28" height="3.5" rx="1.5" fill="#cbd5e1" stroke="#64748b" stroke-width="1.4"/></svg>`,
-    control: `<svg viewBox="0 0 48 48" fill="none"><rect x="7" y="9" width="34" height="30" rx="3" fill="#e2e8f0" stroke="#64748b" stroke-width="2"/><rect x="7" y="9" width="34" height="7" rx="2" fill="#2563eb"/><line x1="14" y1="23" x2="34" y2="23" stroke="#64748b" stroke-width="2.5" stroke-linecap="round"/><circle cx="21" cy="23" r="3.2" fill="#0ea5e9" stroke="#fff" stroke-width="1.2"/><line x1="14" y1="31" x2="34" y2="31" stroke="#64748b" stroke-width="2.5" stroke-linecap="round"/><circle cx="29" cy="31" r="3.2" fill="#10b981" stroke="#fff" stroke-width="1.2"/></svg>`,
+    computer: `<svg viewBox="0 0 48 48" fill="none"><rect x="4" y="6" width="40" height="27" rx="1.5" fill="#1e3a5f" stroke="#475569" stroke-width="1.5"/><rect x="6" y="8" width="36" height="23" fill="url(#w10pc)"/><path d="M12 19l11-2v10l-11-1.5V19zm12.5-2.2L36 15v13l-11.5-1.6v-9.6z" fill="rgba(255,255,255,0.22)"/><rect x="20" y="33" width="8" height="5" fill="#94a3b8"/><rect x="14" y="38" width="20" height="2.6" rx="1" fill="#cbd5e1"/><defs><linearGradient id="w10pc" x1="6" y1="8" x2="42" y2="31" gradientUnits="userSpaceOnUse"><stop stop-color="#0078d7"/><stop offset="1" stop-color="#004e8c"/></linearGradient></defs></svg>`,
+    user: `<svg viewBox="0 0 48 48" fill="none"><path d="M4 11h14l3 4h23v24H4V11z" fill="#e5a93c"/><path d="M4 15h40v24H4V15z" fill="#f7ca57"/><rect x="4" y="15" width="40" height="1.5" fill="#fde68a"/><circle cx="24" cy="24" r="4.5" fill="#ffffff" fill-opacity="0.92"/><path d="M16 35c0-3.8 3.6-6.2 8-6.2s8 2.4 8 6.2" fill="#ffffff" fill-opacity="0.92"/></svg>`,
+    network: `<svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="20" r="13" fill="url(#w10net)" stroke="#7dd3fc" stroke-width="1.2"/><ellipse cx="24" cy="20" rx="6.2" ry="13" stroke="#e0f2fe" stroke-width="1.3"/><path d="M11 20h26M13.5 13.5h21M13.5 26.5h21" stroke="#e0f2fe" stroke-width="1.2"/><path d="M24 33v6M12 39h24" stroke="#94a3b8" stroke-width="2.2"/><rect x="19" y="36" width="10" height="5" rx="1" fill="#0078d7" stroke="#bae6fd" stroke-width="1"/><defs><linearGradient id="w10net" x1="11" y1="7" x2="37" y2="33" gradientUnits="userSpaceOnUse"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#0284c7"/></linearGradient></defs></svg>`,
+    recycle_empty: `<svg viewBox="0 0 48 48" fill="none"><path d="M12 11h24l-2.4 29a2 2 0 0 1-2 1.8H16.4a2 2 0 0 1-2-1.8L12 11z" fill="rgba(241,245,249,0.78)" stroke="#64748b" stroke-width="1.6"/><ellipse cx="24" cy="11" rx="12" ry="2.6" fill="#e2e8f0" stroke="#64748b" stroke-width="1.4"/><path d="M17.5 17l1 19M24 17v19M30.5 17l-1 19" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+    recycle_full: `<svg viewBox="0 0 48 48" fill="none"><path d="M15 11l4-4 5 3 5-3 4 4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.3"/><path d="M12 11h24l-2.4 29a2 2 0 0 1-2 1.8H16.4a2 2 0 0 1-2-1.8L12 11z" fill="rgba(226,232,240,0.88)" stroke="#475569" stroke-width="1.6"/><path d="M16 17l5 2-2 6 6 1 4-5-3-4z" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/><ellipse cx="24" cy="11" rx="12" ry="2.6" fill="#cbd5e1" stroke="#475569" stroke-width="1.4"/></svg>`,
+    control: `<svg viewBox="0 0 48 48" fill="none"><rect x="6" y="8" width="36" height="32" rx="1.5" fill="#f1f5f9" stroke="#475569" stroke-width="1.6"/><rect x="6" y="8" width="36" height="7" fill="#0078d7"/><line x1="13" y1="22" x2="35" y2="22" stroke="#94a3b8" stroke-width="2.4" stroke-linecap="round"/><rect x="18" y="18.5" width="4.5" height="7" rx="1" fill="#0078d7"/><line x1="13" y1="31" x2="35" y2="31" stroke="#94a3b8" stroke-width="2.4" stroke-linecap="round"/><rect x="27" y="27.5" width="4.5" height="7" rx="1" fill="#10b981"/></svg>`,
   };
 
   // =========================================================================
@@ -337,8 +337,12 @@
   B.tryStartDrag = (evt, x, y) => {
     if (evt.button !== 0) return false;
     if (!isInTitlebarDragArea(x, y)) return false;
-    if (!B.state.windowActive) {
-      B.sendUi({ event: "active", value: "true" });
+    if (typeof focusWindowById === "function") focusWindowById("win-primary");
+    else if (!B.state.windowActive) B.sendUi({ event: "active", value: "true" });
+
+    // Authentic Windows Aero Snap: dragging a maximized titlebar restores it under the cursor
+    if (B.state.windowMaximized && typeof unmaximizePrimaryForDrag === "function") {
+      unmaximizePrimaryForDrag(evt);
     }
     dragSession = {
       startMouseX: evt.clientX,
@@ -373,15 +377,7 @@
     $("#stage-wrap").classList.toggle("can-drag-title", isInTitlebarDragArea(x, y));
   });
 
-  $("#preview-canvas").addEventListener("dblclick", (e) => {
-    const { x, y } = B.canvasCoords(e);
-    if (isInTitlebarDragArea(x, y)) {
-      B.state.dragX = 0;
-      B.state.dragY = 0;
-      B.applyPreviewZoom();
-      updateOpenGlassVisual();
-    }
-  });
+
 
   $("#btn-center-win").addEventListener("click", () => {
     B.state.dragX = 0;
@@ -1724,18 +1720,43 @@
   });
 
   // =========================================================================
-  // 6.5 Unified Real Windows Desktop OS (Taskbar + Start Menu + Window Logic)
+  // 6.5 Authentic StartIsBack++ Desktop Shell + Multi-Window Windows Manager
   // =========================================================================
+  const APP_META = {
+    controls: { title: "控件预览", icon: "🎛️" },
+    explorer: { title: "文件资源管理器", icon: "📁" },
+    window: { title: "窗口框架测试", icon: "🪟" },
+  };
+
   const osState = {
-    currentApp: "controls", // "controls" | "explorer" | "window"
-    winStatus: "open",      // "open" | "minimized" | "closed"
     startOpen: false,
+    allProgramsOpen: false,
+    powerMenuOpen: false,
+    smallTaskbar: false,
+    combineButtons: false,
+    customOrb: null, // { normal, hover, pressed }
     shellAssets: null,
+    zTop: 10,
+    nextWinId: 2,
+    activeWinId: "win-primary",
+    primary: {
+      id: "win-primary",
+      scene: "controls",
+      status: "open", // open | minimized | closed
+      maximized: false,
+      savedDragX: 0,
+      savedDragY: 0,
+      savedSize: null, // "WxH" or null
+      z: 10,
+    },
+    secondary: [], // [{ id, scene, title, icon, status, maximized, x, y, w, h, savedRect, z, el, preview }]
   };
 
   function closeStartAndCtx() {
     osState.startOpen = false;
+    osState.powerMenuOpen = false;
     $("#win-start-menu")?.classList.add("hidden");
+    $("#wsm-power-menu")?.classList.add("hidden");
     $("#tb-start-btn")?.classList.remove("open");
     $("#desktop-ctx-menu")?.classList.add("hidden");
     updateStartOrbVisual(false, false);
@@ -1743,15 +1764,15 @@
 
   function updateStartOrbVisual(hover, pressed) {
     const btn = $("#tb-start-btn");
-    if (!btn || !osState.shellAssets) return;
-    const a = osState.shellAssets;
-    if (a.orbNormal) {
+    if (!btn) return;
+    const srcOrb = osState.customOrb || osState.shellAssets;
+    if (srcOrb && srcOrb.orbNormal) {
       btn.classList.add("has-orb");
-      const url = (pressed || osState.startOpen) && a.orbPressed
-        ? a.orbPressed
-        : hover && a.orbHover
-          ? a.orbHover
-          : a.orbNormal;
+      const url = (pressed || osState.startOpen) && srcOrb.orbPressed
+        ? srcOrb.orbPressed
+        : hover && srcOrb.orbHover
+          ? srcOrb.orbHover
+          : srcOrb.orbNormal;
       btn.style.backgroundImage = `url("${url}")`;
     } else {
       btn.classList.remove("has-orb");
@@ -1759,14 +1780,25 @@
     }
   }
 
+  function setBgImg(el, dataUrl) {
+    if (!el) return;
+    el.style.backgroundImage = dataUrl ? `url("${dataUrl}")` : "";
+  }
+
   function applyShellAssetsToDesktop() {
     const a = osState.shellAssets;
     const tb = $("#win-taskbar");
     const tbBg = $("#wtb-bg");
-    const wsmLeft = document.querySelector(".wsm-left");
-    const wsmRight = document.querySelector(".wsm-right");
+    const wsmLeft = $("#wsm-left");
+    const wsmRight = $("#wsm-right");
     const wsmGlass = document.querySelector(".wsm-glass-bg");
     if (!tb || !tbBg) return;
+
+    tb.classList.toggle("small-tb", osState.smallTaskbar);
+    const smallLbl = $("#wsm-opt-small");
+    if (smallLbl) smallLbl.textContent = `小任务栏图标：${osState.smallTaskbar ? "开" : "关"}`;
+    const combLbl = $("#wsm-opt-combine");
+    if (combLbl) combLbl.textContent = `任务栏合并：${osState.combineButtons ? "始终" : "从不"}`;
 
     if (a && a.taskbarBg) {
       tbBg.style.backgroundImage = `url("${a.taskbarBg}")`;
@@ -1779,18 +1811,46 @@
     if (a) {
       tb.style.setProperty("--wtb-text", a.taskbarText || "#ffffff");
       tb.style.setProperty("--wtb-accent", a.accentColor || "#58b4ff");
-      if (wsmLeft) {
-        wsmLeft.style.backgroundImage = a.startLeft ? `url("${a.startLeft}")` : "";
-        wsmLeft.style.setProperty("--wsm-left-text", a.startLeftText || "#1c1c1c");
+      setBgImg($("#wtb-tray"), a.trayBg);
+      setBgImg($("#wtb-clock"), a.clockNormal);
+      setBgImg($("#tb-show-desktop"), a.showDesktopNormal);
+
+      // StartIsBack++ StartPanel parts
+      setBgImg($("#wsm-userpane"), a.spUserPane);
+      setBgImg($("#wsm-userpic"), a.spUserPicture);
+      setBgImg(wsmLeft, a.startLeft);
+      setBgImg(wsmRight, a.startRight);
+      setBgImg($("#wsm-prog-sep"), a.spProgramSep);
+      setBgImg($("#wsm-place-sep-1"), a.spPlaceSep);
+      setBgImg($("#wsm-place-sep-2"), a.spPlaceSep);
+      setBgImg($("#wsm-more-btn"), a.spMorePrograms);
+      setBgImg($("#wsm-openbox"), a.spOpenBox);
+      setBgImg($("#wsm-logoff"), a.spLogoff);
+      setBgImg($("#wsm-logoff-btn"), a.spLogoffBtnNormal);
+      setBgImg($("#wsm-logoff-split"), a.spLogoffSplitNormal);
+
+      const arrow = $("#wsm-more-arrow");
+      if (arrow) {
+        const arrowUrl = osState.allProgramsOpen ? (a.spMoreArrowBack || a.spMoreArrow) : a.spMoreArrow;
+        setBgImg(arrow, arrowUrl);
+        arrow.classList.toggle("has-img", Boolean(arrowUrl));
       }
-      if (wsmRight) {
-        wsmRight.style.backgroundImage = a.startRight ? `url("${a.startRight}")` : "";
-        wsmRight.style.setProperty("--wsm-right-text", a.startRightText || "#1c1c1c");
+
+      const menu = $("#win-start-menu");
+      if (menu) {
+        menu.style.setProperty("--wsm-user-text", a.spUserText || "#ffffff");
+        menu.style.setProperty("--wsm-left-text", a.startLeftText || "#1c1c1c");
+        menu.style.setProperty("--wsm-right-text", a.startRightText || "#1c1c1c");
+        menu.style.setProperty("--wsm-more-text", a.spMoreText || a.startLeftText || "#1c1c1c");
+        menu.style.setProperty("--wsm-logoff-text", a.spLogoffText || a.startRightText || "#ffffff");
+      }
+      const badge = $("#wsm-sib-badge");
+      if (badge) {
+        badge.textContent = a.hasStartPanel ? `StartPanel (${a.platform || "Win"})` : "默认样式";
       }
     }
 
-    // Sync OpenGlass blur & colorization onto Taskbar + Start Menu
-    const blurPx = og.enabled ? Math.max(4, Math.round(Math.max(4, Math.round((Number(og.BlurAmount) || 9) * 1.35)))) : 12;
+    const blurPx = og.enabled ? Math.max(4, Math.round((Number(og.BlurAmount) || 9) * 1.35)) : 12;
     tbBg.style.backdropFilter = `blur(${blurPx}px) saturate(1.3)`;
     tbBg.style.webkitBackdropFilter = `blur(${blurPx}px) saturate(1.3)`;
     if (wsmGlass) {
@@ -1798,17 +1858,26 @@
       wsmGlass.style.webkitBackdropFilter = `blur(${blurPx + 4}px) saturate(1.3)`;
     }
     $("#tb-og-pill")?.classList.toggle("on", !!og.enabled);
+    updateStartOrbVisual(false, false);
+    applyTaskButtonTextures();
+  }
 
-    // Apply TaskBand2 textures to taskbar buttons
-    $$(".wtb-task").forEach((btn) => {
+  function applyTaskButtonTextures() {
+    const a = osState.shellAssets;
+    $$("#wtb-tasks .wtb-task").forEach((btn) => {
       const isAct = btn.classList.contains("active");
-      if (a && (a.btnActive || a.btnNormal)) {
-        btn.style.backgroundImage = `url("${isAct && a.btnActive ? a.btnActive : (a.btnNormal || "")}")`;
+      const isRun = btn.classList.contains("running");
+      if (a && (a.btnActive || a.btnOpen || a.btnNormal)) {
+        const bg = isAct
+          ? (a.btnActive || a.btnPressed || a.btnNormal)
+          : isRun
+            ? (a.btnOpen || a.btnNormal)
+            : (a.btnNormal || "");
+        btn.style.backgroundImage = bg ? `url("${bg}")` : "";
       } else {
         btn.style.backgroundImage = "";
       }
     });
-    updateStartOrbVisual(false, false);
   }
 
   async function refreshShellAssets() {
@@ -1819,76 +1888,550 @@
     } catch (_) {}
   }
 
+  // ---------- Dynamic Multi-Window Taskbar Rendering ----------
+  function renderTaskbarButtons() {
+    const host = $("#wtb-tasks");
+    if (!host) return;
+    host.innerHTML = "";
+
+    const items = [];
+    // Primary window
+    if (osState.primary.status !== "closed") {
+      const m = APP_META[osState.primary.scene] || APP_META.controls;
+      items.push({
+        id: "win-primary",
+        scene: osState.primary.scene,
+        title: m.title,
+        icon: m.icon,
+        running: true,
+        active: osState.activeWinId === "win-primary" && osState.primary.status === "open" && B.state.windowActive !== false,
+        minimized: osState.primary.status === "minimized",
+      });
+    }
+    // Secondary windows
+    for (const sw of osState.secondary) {
+      if (sw.status === "closed") continue;
+      items.push({
+        id: sw.id,
+        scene: sw.scene,
+        title: sw.title,
+        icon: sw.icon,
+        running: true,
+        active: osState.activeWinId === sw.id && sw.status === "open",
+        minimized: sw.status === "minimized",
+      });
+    }
+    // Pinned quick-launch shortcuts for apps not currently open
+    for (const sc of ["controls", "explorer", "window"]) {
+      if (!items.some((it) => it.scene === sc)) {
+        const m = APP_META[sc];
+        items.push({
+          id: `pin-${sc}`,
+          scene: sc,
+          title: m.title,
+          icon: m.icon,
+          running: false,
+          active: false,
+          minimized: false,
+        });
+      }
+    }
+
+    const a = osState.shellAssets;
+    for (const it of items) {
+      const btn = document.createElement("button");
+      btn.className = `wtb-task${it.running ? " running" : ""}${it.active ? " active" : ""}${osState.combineButtons ? " combined" : ""}`;
+      btn.title = it.running
+        ? `${it.title}${it.minimized ? "（已最小化，点击还原）" : it.active ? "（当前激活，点击最小化）" : "（点击前置激活）"}`
+        : `启动 ${it.title}`;
+      btn.innerHTML = `<span class="wtb-task-ico">${it.icon}</span><span class="wtb-task-lbl">${it.title}</span>`;
+      btn.addEventListener("mouseenter", () => {
+        if (!a) return;
+        const hoverBg = it.active ? (a.btnActiveHover || a.btnHover) : it.running ? (a.btnOpenHover || a.btnHover) : a.btnHover;
+        if (hoverBg) btn.style.backgroundImage = `url("${hoverBg}")`;
+      });
+      btn.addEventListener("mouseleave", () => applyTaskButtonTextures());
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeStartAndCtx();
+        if (!B.state.path) {
+          B.toast("请先打开一个 .msstyles 主题文件", "error");
+          return;
+        }
+        if (!it.running) {
+          if (osState.primary.status === "closed") {
+            openDesktopApp(it.scene, false);
+          } else {
+            spawnSecondaryWindow(it.scene);
+          }
+          return;
+        }
+        if (it.id === "win-primary") {
+          if (osState.primary.status === "minimized") {
+            restorePrimaryWindow();
+          } else if (osState.activeWinId === "win-primary" && B.state.windowActive !== false) {
+            minimizePrimaryWindow();
+          } else {
+            focusWindowById("win-primary");
+          }
+        } else {
+          const sw = osState.secondary.find((w) => w.id === it.id);
+          if (!sw) return;
+          if (sw.status === "minimized") {
+            sw.status = "open";
+            sw.el.classList.remove("win-minimized");
+            focusWindowById(sw.id);
+          } else if (osState.activeWinId === sw.id) {
+            sw.status = "minimized";
+            sw.el.classList.add("win-minimized");
+            osState.activeWinId = null;
+            renderTaskbarButtons();
+          } else {
+            focusWindowById(sw.id);
+          }
+        }
+      });
+      host.appendChild(btn);
+    }
+    applyTaskButtonTextures();
+  }
+
   function syncTaskbarUI() {
     const wrap = $("#stage-wrap");
     if (wrap && B.state.path) {
-      wrap.classList.toggle("win-minimized", osState.winStatus === "minimized");
-      wrap.classList.toggle("win-closed", osState.winStatus === "closed");
+      wrap.classList.toggle("win-minimized", osState.primary.status === "minimized");
+      wrap.classList.toggle("win-closed", osState.primary.status === "closed");
+      wrap.style.zIndex = String(osState.primary.z);
     }
-    $$(".wtb-task").forEach((btn) => {
-      const sc = btn.dataset.tbScene;
-      const isCur = sc === osState.currentApp && osState.winStatus !== "closed";
-      const isActive = isCur && osState.winStatus === "open" && B.state.windowActive !== false;
-      btn.classList.toggle("running", isCur);
-      btn.classList.toggle("active", isActive);
-    });
-    applyShellAssetsToDesktop();
+    updateResizeHandlesRect();
+    renderTaskbarButtons();
   }
 
-  function openDesktopApp(sceneName) {
+  // ---------- Z-Order & Active/Inactive Focus Management ----------
+  async function focusWindowById(winId) {
+    osState.zTop += 1;
+    osState.activeWinId = winId;
+
+    if (winId === "win-primary") {
+      osState.primary.z = osState.zTop;
+      const wrap = $("#stage-wrap");
+      if (wrap) wrap.style.zIndex = String(osState.primary.z);
+      if (B.state.path && B.state.windowActive === false) {
+        B.sendUi({ event: "active", value: "true" });
+      }
+      // Deactivate any previously active secondary windows
+      for (const sw of osState.secondary) {
+        if (sw.active && sw.status === "open") {
+          sw.active = false;
+          renderSecondaryWindow(sw);
+        }
+      }
+    } else {
+      // Deactivate primary window
+      if (B.state.path && B.state.windowActive !== false) {
+        B.sendUi({ event: "active", value: "false" });
+      }
+      for (const sw of osState.secondary) {
+        const shouldAct = sw.id === winId;
+        if (shouldAct) {
+          sw.z = osState.zTop;
+          sw.el.style.zIndex = String(sw.z);
+        }
+        if (sw.active !== shouldAct) {
+          sw.active = shouldAct;
+          renderSecondaryWindow(sw);
+        }
+      }
+    }
+    renderTaskbarButtons();
+  }
+
+  // ---------- Primary Window Operations (Real 1:1 Maximize, Restore, Resize) ----------
+  function getWorkAreaSize() {
+    const vp = $("#preview-viewport");
+    const tbH = $("#win-taskbar")?.offsetHeight || 40;
+    return {
+      w: Math.max(400, (vp?.clientWidth || 1024)),
+      h: Math.max(300, (vp?.clientHeight || 680) - tbH),
+    };
+  }
+
+  function openDesktopApp(sceneName, asNewWindow = false) {
     closeStartAndCtx();
     if (!B.state.path) {
       B.toast("请先从左侧打开一个 .msstyles 主题文件", "error");
       return;
     }
-    osState.currentApp = sceneName;
-    osState.winStatus = "open";
-    syncTaskbarUI();
+    if (asNewWindow && osState.primary.status !== "closed") {
+      spawnSecondaryWindow(sceneName);
+      return;
+    }
+    osState.primary.scene = sceneName;
+    osState.primary.status = "open";
+    focusWindowById("win-primary");
     B.sendUi({ event: "scene", scene: sceneName });
-    if (!B.state.windowActive) {
-      B.sendUi({ event: "active", value: "true" });
-    }
+    syncTaskbarUI();
+  }
+
+  function minimizePrimaryWindow() {
+    if (!B.state.path) return;
+    osState.primary.status = "minimized";
+    if (osState.activeWinId === "win-primary") osState.activeWinId = null;
+    if (B.state.windowActive) B.sendUi({ event: "active", value: "false" });
+    syncTaskbarUI();
+  }
+
+  function restorePrimaryWindow() {
+    if (!B.state.path) return;
+    osState.primary.status = "open";
+    focusWindowById("win-primary");
+    syncTaskbarUI();
     B.applyPreviewZoom();
   }
 
-  function minimizeWindow() {
+  async function toggleMaximizePrimary() {
     if (!B.state.path) return;
-    osState.winStatus = "minimized";
-    syncTaskbarUI();
-    if (B.state.windowActive) {
-      B.sendUi({ event: "active", value: "false" });
-    }
-  }
-
-  function restoreWindow() {
-    if (!B.state.path) return;
-    osState.winStatus = "open";
-    syncTaskbarUI();
-    if (!B.state.windowActive) {
-      B.sendUi({ event: "active", value: "true" });
-    }
-    B.applyPreviewZoom();
-  }
-
-  function toggleMaximizeWindow() {
-    if (!B.state.path) return;
-    B.state.windowMaximized = !B.state.windowMaximized;
     if (!B.state.windowMaximized) {
-      B.state.dragX = 0;
-      B.state.dragY = 0;
+      osState.primary.savedDragX = B.state.dragX;
+      osState.primary.savedDragY = B.state.dragY;
+      const { w, h } = getWorkAreaSize();
+      B.state.windowMaximized = true;
+      osState.primary.maximized = true;
+      await B.sendUi({ event: "resize", value: `${w}x${h}` });
+      await B.sendUi({ event: "maximized", value: "true" });
+    } else {
+      B.state.windowMaximized = false;
+      osState.primary.maximized = false;
+      B.state.dragX = osState.primary.savedDragX;
+      B.state.dragY = osState.primary.savedDragY;
+      await B.sendUi({ event: "maximized", value: "false" });
+      await B.sendUi({ event: "resize", value: osState.primary.savedSize || "auto" });
     }
     B.applyPreviewZoom();
-  }
-
-  function closeWindow() {
-    if (!B.state.path) return;
-    osState.winStatus = "closed";
-    B.state.windowMaximized = false;
     syncTaskbarUI();
-    B.toast("已关闭窗口（可从任务栏、开始菜单或双击桌面图标重新打开）");
   }
 
-  // Start button toggle
+  function unmaximizePrimaryForDrag(evt) {
+    B.state.windowMaximized = false;
+    osState.primary.maximized = false;
+    B.state.dragX = 0;
+    B.state.dragY = -60;
+    B.sendUi({ event: "maximized", value: "false" });
+    B.sendUi({ event: "resize", value: osState.primary.savedSize || "auto" });
+  }
+
+  function closePrimaryWindow() {
+    if (!B.state.path) return;
+    osState.primary.status = "closed";
+    osState.primary.maximized = false;
+    B.state.windowMaximized = false;
+    if (osState.activeWinId === "win-primary") osState.activeWinId = null;
+    syncTaskbarUI();
+  }
+
+  // ---------- 8-Way Edge/Corner Resize Handles on Primary Window ----------
+  function updateResizeHandlesRect() {
+    const box = $("#resize-handles");
+    const prev = B.state.preview;
+    if (!box || !prev || !prev.windowRect) return;
+    const wr = prev.windowRect;
+    box.style.left = `${wr.x}px`;
+    box.style.top = `${wr.y}px`;
+    box.style.width = `${wr.w}px`;
+    box.style.height = `${wr.h}px`;
+  }
+
+  let resizeSession = null;
+  $$("#resize-handles .rh").forEach((handle) => {
+    handle.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || B.state.windowMaximized || !B.state.preview?.windowRect) return;
+      e.stopPropagation();
+      e.preventDefault();
+      focusWindowById("win-primary");
+      const wr = B.state.preview.windowRect;
+      const vpRect = $("#preview-viewport").getBoundingClientRect();
+      const canvasRect = $("#preview-canvas").getBoundingClientRect();
+      const scale = B.state.previewScale || 1;
+      const left = canvasRect.left - vpRect.left + wr.x * scale;
+      const top = canvasRect.top - vpRect.top + wr.y * scale;
+      const width = wr.w * scale;
+      const height = wr.h * scale;
+      resizeSession = {
+        dir: handle.dataset.dir,
+        startX: e.clientX,
+        startY: e.clientY,
+        origW: wr.w,
+        origH: wr.h,
+        left,
+        top,
+        width,
+        height,
+        scale,
+        curW: wr.w,
+        curH: wr.h,
+      };
+      const ghost = $("#resize-ghost");
+      if (ghost) {
+        ghost.style.left = `${left}px`;
+        ghost.style.top = `${top}px`;
+        ghost.style.width = `${width}px`;
+        ghost.style.height = `${height}px`;
+        ghost.classList.remove("hidden");
+      }
+    });
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!resizeSession) return;
+    const dx = (e.clientX - resizeSession.startX) / resizeSession.scale;
+    const dy = (e.clientY - resizeSession.startY) / resizeSession.scale;
+    const d = resizeSession.dir;
+    let newW = resizeSession.origW;
+    let newH = resizeSession.origH;
+    let gLeft = resizeSession.left;
+    let gTop = resizeSession.top;
+    if (d.includes("e")) newW = Math.max(420, Math.min(1800, Math.round(resizeSession.origW + dx)));
+    if (d.includes("w")) {
+      newW = Math.max(420, Math.min(1800, Math.round(resizeSession.origW - dx)));
+      gLeft = resizeSession.left + (resizeSession.origW - newW) * resizeSession.scale;
+    }
+    if (d.includes("s")) newH = Math.max(280, Math.min(1200, Math.round(resizeSession.origH + dy)));
+    if (d.includes("n")) {
+      newH = Math.max(280, Math.min(1200, Math.round(resizeSession.origH - dy)));
+      gTop = resizeSession.top + (resizeSession.origH - newH) * resizeSession.scale;
+    }
+    resizeSession.curW = newW;
+    resizeSession.curH = newH;
+    const ghost = $("#resize-ghost");
+    if (ghost) {
+      ghost.style.left = `${gLeft}px`;
+      ghost.style.top = `${gTop}px`;
+      ghost.style.width = `${newW * resizeSession.scale}px`;
+      ghost.style.height = `${newH * resizeSession.scale}px`;
+    }
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!resizeSession) return;
+    const rs = resizeSession;
+    resizeSession = null;
+    $("#resize-ghost")?.classList.add("hidden");
+    if (rs.curW !== rs.origW || rs.curH !== rs.origH) {
+      osState.primary.savedSize = `${rs.curW}x${rs.curH}`;
+      B.sendUi({ event: "resize", value: osState.primary.savedSize });
+    }
+  });
+
+  // ---------- Secondary Simultaneous Windows (/api/render_window) ----------
+  function hitWidgetInPreview(preview, x, y) {
+    const regions = (preview && preview.regions) || [];
+    for (let i = regions.length - 1; i >= 0; i--) {
+      const rg = regions[i];
+      if (rg.widget && x >= rg.x && x <= rg.x + rg.w && y >= rg.y && y <= rg.y + rg.h) {
+        return rg.widget;
+      }
+    }
+    return "";
+  }
+
+  async function renderSecondaryWindow(sw) {
+    if (!B.state.path || sw.status === "closed") return;
+    try {
+      const params = {
+        scene: sw.scene,
+        active: sw.active ? "true" : "false",
+        maximized: sw.maximized ? "true" : "false",
+      };
+      if (sw.maximized) {
+        const wa = getWorkAreaSize();
+        params.w = wa.w;
+        params.h = wa.h;
+      } else if (sw.w && sw.h) {
+        params.w = sw.w;
+        params.h = sw.h;
+      }
+      const prev = await B.apiGet("/api/render_window", params);
+      sw.preview = prev;
+      const cv = sw.el.querySelector("canvas");
+      const ctx = cv.getContext("2d");
+      const img = new Image();
+      img.onload = () => {
+        cv.width = prev.width;
+        cv.height = prev.height;
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        ctx.drawImage(img, 0, 0);
+        const tl = sw.el.querySelector(".text-layer");
+        if (tl) {
+          tl.innerHTML = "";
+          for (const t of prev.texts || []) {
+            const span = document.createElement("span");
+            span.className = "text-item";
+            span.textContent = t.text;
+            span.style.left = `${t.x}px`;
+            span.style.top = `${t.y}px`;
+            span.style.width = `${Math.max(1, t.w || 120)}px`;
+            span.style.height = `${Math.max(1, t.h || 16)}px`;
+            span.style.color = t.color;
+            span.style.fontSize = `${t.size || 12}px`;
+            if (t.bold) span.style.fontWeight = "600";
+            span.style.justifyContent = t.align === "center" ? "center" : t.align === "right" ? "flex-end" : "flex-start";
+            tl.appendChild(span);
+          }
+        }
+        if (sw.maximized) {
+          sw.el.style.left = "0px";
+          sw.el.style.top = "0px";
+        } else {
+          sw.el.style.left = `${sw.x}px`;
+          sw.el.style.top = `${sw.y}px`;
+        }
+      };
+      img.src = prev.png;
+    } catch (_) {}
+  }
+
+  function spawnSecondaryWindow(sceneName) {
+    if (!B.state.path) return;
+    const layer = $("#multi-win-layer");
+    if (!layer) return;
+    const meta = APP_META[sceneName] || APP_META.window;
+    const idx = osState.secondary.length;
+    const id = `win-${osState.nextWinId++}`;
+    const el = document.createElement("div");
+    el.className = "sec-win";
+    el.innerHTML = `<canvas></canvas><div class="text-layer"></div>`;
+    layer.appendChild(el);
+
+    const sw = {
+      id,
+      scene: sceneName,
+      title: meta.title,
+      icon: meta.icon,
+      status: "open",
+      active: true,
+      maximized: false,
+      x: 90 + (idx % 5) * 36,
+      y: 26 + (idx % 5) * 30,
+      w: sceneName === "window" ? 560 : 820,
+      h: sceneName === "window" ? 380 : 540,
+      savedRect: null,
+      z: ++osState.zTop,
+      el,
+      preview: null,
+    };
+    el.style.zIndex = String(sw.z);
+    osState.secondary.push(sw);
+
+    const cv = el.querySelector("canvas");
+    let secDrag = null;
+
+    const getLocalCoords = (evt) => {
+      const r = cv.getBoundingClientRect();
+      return {
+        x: Math.round((evt.clientX - r.left) * (cv.width / Math.max(1, r.width))),
+        y: Math.round((evt.clientY - r.top) * (cv.height / Math.max(1, r.height))),
+      };
+    };
+
+    cv.addEventListener("mousedown", (e) => {
+      e.stopPropagation();
+      closeStartAndCtx();
+      focusWindowById(sw.id);
+      if (e.button !== 0 || !sw.preview?.captionRect) return;
+      const { x, y } = getLocalCoords(e);
+      const c = sw.preview.captionRect;
+      const w = hitWidgetInPreview(sw.preview, x, y);
+      if (w === "cap_min" || w === "cap_max" || w === "cap_close") return;
+      if (x >= c.x && x <= c.x + c.w - 140 && y >= c.y && y <= c.y + c.h) {
+        if (sw.maximized) {
+          sw.maximized = false;
+          sw.x = Math.max(0, e.clientX - 240);
+          sw.y = 12;
+          renderSecondaryWindow(sw);
+        }
+        secDrag = { sx: e.clientX, sy: e.clientY, ox: sw.x, oy: sw.y };
+        e.preventDefault();
+      }
+    });
+
+    cv.addEventListener("mouseup", (e) => {
+      if (secDrag) { secDrag = null; return; }
+      const { x, y } = getLocalCoords(e);
+      const w = hitWidgetInPreview(sw.preview, x, y);
+      if (w === "cap_min") {
+        sw.status = "minimized";
+        sw.el.classList.add("win-minimized");
+        osState.activeWinId = null;
+        renderTaskbarButtons();
+      } else if (w === "cap_max") {
+        toggleMaximizeSecondary(sw);
+      } else if (w === "cap_close") {
+        sw.status = "closed";
+        sw.el.remove();
+        osState.secondary = osState.secondary.filter((item) => item.id !== sw.id);
+        renderTaskbarButtons();
+      }
+    });
+
+    cv.addEventListener("dblclick", (e) => {
+      if (!sw.preview?.captionRect) return;
+      const { x, y } = getLocalCoords(e);
+      const c = sw.preview.captionRect;
+      const w = hitWidgetInPreview(sw.preview, x, y);
+      if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h && !w.startsWith("cap_")) {
+        toggleMaximizeSecondary(sw);
+      }
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!secDrag) return;
+      sw.x = Math.round(secDrag.ox + (e.clientX - secDrag.sx));
+      sw.y = Math.round(secDrag.oy + (e.clientY - secDrag.sy));
+      sw.el.style.left = `${sw.x}px`;
+      sw.el.style.top = `${sw.y}px`;
+    });
+    window.addEventListener("mouseup", () => { secDrag = null; });
+
+    focusWindowById(sw.id);
+    renderSecondaryWindow(sw);
+    renderTaskbarButtons();
+  }
+
+  function toggleMaximizeSecondary(sw) {
+    if (!sw.maximized) {
+      sw.savedRect = { x: sw.x, y: sw.y, w: sw.w, h: sw.h };
+      sw.maximized = true;
+    } else {
+      sw.maximized = false;
+      if (sw.savedRect) {
+        sw.x = sw.savedRect.x;
+        sw.y = sw.savedRect.y;
+        sw.w = sw.savedRect.w;
+        sw.h = sw.savedRect.h;
+      }
+    }
+    renderSecondaryWindow(sw);
+  }
+
+  function refreshAllSecondaryWindows() {
+    for (const sw of osState.secondary) {
+      if (sw.status !== "closed") renderSecondaryWindow(sw);
+    }
+  }
+
+  // Toolbar "+ 新窗口" cycles through Explorer / Window / Controls so multi-window testing is 1-click!
+  let newWinCycle = 0;
+  $("#btn-new-win")?.addEventListener("click", () => {
+    if (!B.state.path) {
+      B.toast("请先打开一个 .msstyles 主题", "error");
+      return;
+    }
+    const order = ["explorer", "window", "controls"];
+    const sc = order[newWinCycle++ % order.length];
+    spawnSecondaryWindow(sc);
+  });
+
+  // ---------- StartIsBack++ Start Menu Interactive Events ----------
   const startBtn = $("#tb-start-btn");
   if (startBtn) {
     startBtn.addEventListener("mouseenter", () => updateStartOrbVisual(true, false));
@@ -1901,6 +2444,8 @@
       e.stopPropagation();
       $("#desktop-ctx-menu")?.classList.add("hidden");
       osState.startOpen = !osState.startOpen;
+      osState.powerMenuOpen = false;
+      $("#wsm-power-menu")?.classList.add("hidden");
       $("#win-start-menu")?.classList.toggle("hidden", !osState.startOpen);
       startBtn.classList.toggle("open", osState.startOpen);
       updateStartOrbVisual(true, osState.startOpen);
@@ -1911,49 +2456,107 @@
     });
   }
 
-  // Taskbar app buttons: real Windows click logic (activate / minimize / restore / switch)
-  $$(".wtb-task").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      closeStartAndCtx();
-      const sc = btn.dataset.tbScene;
-      if (!B.state.path) {
-        B.toast("请先从左侧打开一个 .msstyles 主题文件", "error");
-        return;
-      }
-      if (sc === osState.currentApp && osState.winStatus === "open") {
-        if (B.state.windowActive === false) {
-          B.sendUi({ event: "active", value: "true" });
-        } else {
-          minimizeWindow();
-        }
-      } else if (sc === osState.currentApp && osState.winStatus === "minimized") {
-        restoreWindow();
-      } else {
-        openDesktopApp(sc);
-      }
-    });
+  // StartIsBack++ MOREPROGRAMS toggle ("所有程序" <-> "返回")
+  $("#wsm-more-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    osState.allProgramsOpen = !osState.allProgramsOpen;
+    $("#wsm-app-list")?.classList.toggle("hidden", osState.allProgramsOpen);
+    $("#wsm-all-programs")?.classList.toggle("hidden", !osState.allProgramsOpen);
+    const lbl = $("#wsm-more-lbl");
+    if (lbl) lbl.textContent = osState.allProgramsOpen ? "返回" : "所有程序";
+    const arrow = $("#wsm-more-arrow");
+    if (arrow && !arrow.classList.contains("has-img")) {
+      arrow.textContent = osState.allProgramsOpen ? "◂" : "▸";
+    }
+    applyShellAssetsToDesktop();
   });
 
-  // Tray OpenGlass quick toggle & Show Desktop sliver
+  // StartIsBack++ LOGOFFSPLITBUTTONDROPDOWN toggle & hover textures
+  const logoffBtn = $("#wsm-logoff-btn");
+  const logoffSplit = $("#wsm-logoff-split");
+  if (logoffBtn) {
+    logoffBtn.addEventListener("mouseenter", () => { if (osState.shellAssets?.spLogoffBtnHover) setBgImg(logoffBtn, osState.shellAssets.spLogoffBtnHover); });
+    logoffBtn.addEventListener("mouseleave", () => { setBgImg(logoffBtn, osState.shellAssets?.spLogoffBtnNormal || ""); });
+  }
+  if (logoffSplit) {
+    logoffSplit.addEventListener("mouseenter", () => { if (osState.shellAssets?.spLogoffSplitHover) setBgImg(logoffSplit, osState.shellAssets.spLogoffSplitHover); });
+    logoffSplit.addEventListener("mouseleave", () => { setBgImg(logoffSplit, osState.shellAssets?.spLogoffSplitNormal || ""); });
+    logoffSplit.addEventListener("click", (e) => {
+      e.stopPropagation();
+      osState.powerMenuOpen = !osState.powerMenuOpen;
+      $("#wsm-power-menu")?.classList.toggle("hidden", !osState.powerMenuOpen);
+    });
+  }
+
+  // Custom 3-state StartIsBack Orb PNG upload (slices vertical 3-state strip)
+  $("#sib-orb-upload")?.addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      if (h >= w * 2) {
+        const sh = Math.floor(h / 3);
+        const slice = (idx) => {
+          const c = document.createElement("canvas");
+          c.width = w; c.height = sh;
+          c.getContext("2d").drawImage(img, 0, idx * sh, w, sh, 0, 0, w, sh);
+          return c.toDataURL("image/png");
+        };
+        osState.customOrb = { orbNormal: slice(0), orbHover: slice(1), orbPressed: slice(2) };
+      } else {
+        const url = img.src;
+        osState.customOrb = { orbNormal: url, orbHover: url, orbPressed: url };
+      }
+      updateStartOrbVisual(false, false);
+      B.toast(`已加载 StartIsBack 自定义 Orb：${file.name}`, "ok");
+    };
+    img.src = URL.createObjectURL(file);
+    e.target.value = "";
+  });
+
+  // Tray Clock & Show Desktop hover states
+  const clkEl = $("#wtb-clock");
+  if (clkEl) {
+    clkEl.addEventListener("mouseenter", () => { if (osState.shellAssets?.clockHover) setBgImg(clkEl, osState.shellAssets.clockHover); });
+    clkEl.addEventListener("mouseleave", () => { setBgImg(clkEl, osState.shellAssets?.clockNormal || ""); });
+  }
+  const sdEl = $("#tb-show-desktop");
+  if (sdEl) {
+    sdEl.addEventListener("mouseenter", () => { if (osState.shellAssets?.showDesktopHover) setBgImg(sdEl, osState.shellAssets.showDesktopHover); });
+    sdEl.addEventListener("mouseleave", () => { setBgImg(sdEl, osState.shellAssets?.showDesktopNormal || ""); });
+    sdEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeStartAndCtx();
+      if (!B.state.path) return;
+      const anyOpen = osState.primary.status === "open" || osState.secondary.some((w) => w.status === "open");
+      if (anyOpen) {
+        if (osState.primary.status === "open") minimizePrimaryWindow();
+        for (const sw of osState.secondary) {
+          if (sw.status === "open") { sw.status = "minimized"; sw.el.classList.add("win-minimized"); }
+        }
+        renderTaskbarButtons();
+      } else {
+        if (osState.primary.status === "minimized") restorePrimaryWindow();
+        for (const sw of osState.secondary) {
+          if (sw.status === "minimized") { sw.status = "open"; sw.el.classList.remove("win-minimized"); }
+        }
+        renderTaskbarButtons();
+      }
+    });
+  }
+
   $("#tb-og-pill")?.addEventListener("click", (e) => {
     e.stopPropagation();
     $("#btn-openglass-toggle")?.click();
     applyShellAssetsToDesktop();
   });
 
-  $("#tb-show-desktop")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    closeStartAndCtx();
-    if (!B.state.path) return;
-    if (osState.winStatus === "open") minimizeWindow();
-    else restoreWindow();
-  });
-
-  // Start Menu search filter & actions
+  // Start Menu search filter (OPENBOX)
   $("#wsm-search")?.addEventListener("input", (e) => {
     const q = (e.target.value || "").trim().toLowerCase();
-    $$("#wsm-app-list .wsm-item").forEach((it) => {
+    $$("#wsm-app-list .wsm-item, #wsm-all-programs .wsm-item").forEach((it) => {
       const txt = (it.textContent || "").toLowerCase();
       it.style.display = !q || txt.includes(q) ? "" : "none";
     });
@@ -1963,7 +2566,8 @@
   $$("#win-start-menu [data-launch-scene]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      openDesktopApp(btn.dataset.launchScene);
+      const asNew = btn.dataset.newWin === "true";
+      openDesktopApp(btn.dataset.launchScene, asNew);
     });
   });
 
@@ -1971,19 +2575,53 @@
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const act = btn.dataset.wsmAction;
+      if (act === "toggle-small-tb") {
+        osState.smallTaskbar = !osState.smallTaskbar;
+        applyShellAssetsToDesktop();
+        B.applyPreviewZoom();
+        return;
+      }
+      if (act === "toggle-combine") {
+        osState.combineButtons = !osState.combineButtons;
+        applyShellAssetsToDesktop();
+        renderTaskbarButtons();
+        return;
+      }
       closeStartAndCtx();
       if (act === "openglass") {
         $("#btn-openglass-panel")?.click();
       } else if (act === "themebuilder") {
         B.setMode("theme");
+      } else if (act === "shell-studio") {
+        B.setMode("shell");
+      } else if (act === "cascade") {
+        B.state.dragX = 0; B.state.dragY = 0;
+        if (B.state.windowMaximized) toggleMaximizePrimary();
+        osState.secondary.forEach((sw, i) => {
+          sw.maximized = false; sw.status = "open"; sw.el.classList.remove("win-minimized");
+          sw.x = 70 + i * 36; sw.y = 24 + i * 30;
+          renderSecondaryWindow(sw);
+        });
+        restorePrimaryWindow();
+      } else if (act === "close-all") {
+        closePrimaryWindow();
+        for (const sw of osState.secondary) sw.el.remove();
+        osState.secondary = [];
+        renderTaskbarButtons();
       } else if (act === "reset") {
-        B.state.dragX = 0;
-        B.state.dragY = 0;
+        B.state.dragX = 0; B.state.dragY = 0;
         B.state.windowMaximized = false;
-        restoreWindow();
+        osState.primary.maximized = false;
+        osState.primary.savedSize = null;
+        osState.primary.status = "open";
+        for (const sw of osState.secondary) sw.el.remove();
+        osState.secondary = [];
+        B.sendUi({ event: "maximized", value: "false" });
+        B.sendUi({ event: "resize", value: "auto" });
         B.sendUi({ event: "reset" });
+        focusWindowById("win-primary");
       } else if (act === "show-desktop") {
-        minimizeWindow();
+        $("#tb-show-desktop")?.click();
       }
     });
   });
@@ -1995,9 +2633,16 @@
       if (!e.target.closest("#win-start-menu") && !e.target.closest("#tb-start-btn") && !e.target.closest("#desktop-ctx-menu")) {
         closeStartAndCtx();
       }
+      if (e.target === vpEl || e.target === $("#desktop-bg")) {
+        osState.activeWinId = null;
+        for (const sw of osState.secondary) {
+          if (sw.active) { sw.active = false; renderSecondaryWindow(sw); }
+        }
+        renderTaskbarButtons();
+      }
     });
     vpEl.addEventListener("contextmenu", (e) => {
-      if (e.target.closest("#stage-wrap") || e.target.closest("#win-taskbar") || e.target.closest("#win-start-menu")) return;
+      if (e.target.closest("#stage-wrap") || e.target.closest(".sec-win") || e.target.closest("#win-taskbar") || e.target.closest("#win-start-menu")) return;
       e.preventDefault();
       closeStartAndCtx();
       const ctx = $("#desktop-ctx-menu");
@@ -2016,31 +2661,28 @@
       e.stopPropagation();
       const act = btn.dataset.ctx;
       closeStartAndCtx();
-      if (act === "controls" || act === "explorer") openDesktopApp(act);
-      else if (act === "center") { B.state.dragX = 0; B.state.dragY = 0; B.state.windowMaximized = false; restoreWindow(); }
+      if (act === "controls" || act === "explorer") openDesktopApp(act, true);
+      else if (act === "center") {
+        B.state.dragX = 0; B.state.dragY = 0;
+        if (B.state.windowMaximized) toggleMaximizePrimary();
+        restorePrimaryWindow();
+      }
       else if (act === "openglass") { $("#btn-openglass-toggle")?.click(); applyShellAssetsToDesktop(); }
       else if (act === "wallpaper") $("#desktop-wp-upload")?.click();
       else if (act === "themebuilder") B.setMode("theme");
     });
   });
 
-  // Real Windows caption buttons (Minimize / Maximize / Close) & Titlebar double-click
+  // Real Windows caption buttons & Titlebar double-click on Primary Window
   function hitWidgetAt(x, y) {
-    const regions = (B.state.preview && B.state.preview.regions) || [];
-    for (let i = regions.length - 1; i >= 0; i--) {
-      const rg = regions[i];
-      if (rg.widget && x >= rg.x && x <= rg.x + rg.w && y >= rg.y && y <= rg.y + rg.h) {
-        return rg.widget;
-      }
-    }
-    return "";
+    return hitWidgetInPreview(B.state.preview, x, y);
   }
 
   B.onCanvasMouseUp = (x, y) => {
     const w = hitWidgetAt(x, y);
-    if (w === "cap_min") { minimizeWindow(); return true; }
-    if (w === "cap_max") { toggleMaximizeWindow(); return true; }
-    if (w === "cap_close") { closeWindow(); return true; }
+    if (w === "cap_min") { minimizePrimaryWindow(); return true; }
+    if (w === "cap_max") { toggleMaximizePrimary(); return true; }
+    if (w === "cap_close") { closePrimaryWindow(); return true; }
     return false;
   };
 
@@ -2050,7 +2692,7 @@
     if (x >= cap.x && x <= cap.x + cap.w && y >= cap.y && y <= cap.y + cap.h) {
       const w = hitWidgetAt(x, y);
       if (w !== "cap_min" && w !== "cap_max" && w !== "cap_close") {
-        toggleMaximizeWindow();
+        toggleMaximizePrimary();
       }
     }
   };
@@ -2073,8 +2715,8 @@
   // =========================================================================
   B.onPreviewPayload = (data) => {
     if (data && data.scene && (data.scene === "controls" || data.scene === "explorer" || data.scene === "window")) {
-      osState.currentApp = data.scene;
-      if (osState.winStatus === "closed") osState.winStatus = "open";
+      osState.primary.scene = data.scene;
+      if (osState.primary.status === "closed") osState.primary.status = "open";
     }
     updateOpenGlassVisual();
     syncTaskbarUI();
@@ -2082,6 +2724,7 @@
 
   B.onZoom = () => {
     updateOpenGlassVisual();
+    updateResizeHandlesRect();
   };
 
   B.onThemeOpen = (fullPath, fileName) => {
@@ -2092,9 +2735,13 @@
     B.state.dragX = 0;
     B.state.dragY = 0;
     B.state.windowMaximized = false;
-    osState.winStatus = "open";
+    osState.primary.maximized = false;
+    osState.primary.savedSize = null;
+    osState.primary.status = "open";
+    osState.customOrb = null;
     renderThemeBuilder();
     refreshShellAssets();
+    refreshAllSecondaryWindows();
     syncTaskbarUI();
   };
 
@@ -2118,4 +2765,5 @@
   applyDesktopWallpaper();
   renderOgDrawerBody();
   renderThemeBuilder();
+  renderTaskbarButtons();
 })();
