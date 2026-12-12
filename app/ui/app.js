@@ -400,12 +400,13 @@
       span.textContent = t.text;
       span.style.left = `${t.x}px`;
       span.style.top = `${t.y}px`;
+      span.style.width = `${Math.max(1, t.w || 120)}px`;
+      span.style.height = `${Math.max(1, t.h || 16)}px`;
       span.style.color = t.color;
       span.style.fontSize = `${t.size || 12}px`;
       if (t.bold) span.style.fontWeight = "600";
-      if (t.align === "center") span.style.transform = "translate(-50%, -50%)";
-      else if (t.align === "right") span.style.transform = "translate(-100%, -50%)";
-      else span.style.transform = "translateY(-50%)";
+      span.style.justifyContent =
+        t.align === "center" ? "center" : t.align === "right" ? "flex-end" : "flex-start";
       layer.appendChild(span);
     }
   }
@@ -414,16 +415,27 @@
     const wrap = $("#stage-wrap");
     const vp = $("#preview-viewport");
     if (!state.preview || wrap.classList.contains("hidden")) return;
+    const tbReserve = 52;
     let scale = 1;
+    if (state.windowMaximized) {
+      const wr = state.preview.windowRect || { w: state.preview.width, h: state.preview.height };
+      const availW = Math.max(200, vp.clientWidth - 16);
+      const availH = Math.max(200, vp.clientHeight - tbReserve - 8);
+      scale = Math.min(availW / wr.w, availH / wr.h);
+      state.previewScale = scale;
+      wrap.style.transform = `translate(0px, ${-tbReserve / 2}px) scale(${scale})`;
+      if (window.StudioBridge && window.StudioBridge.onZoom) window.StudioBridge.onZoom(scale);
+      return;
+    }
     if (state.zoom === "fit") {
-      const availW = Math.max(200, vp.clientWidth - 36);
-      const availH = Math.max(200, vp.clientHeight - 36);
+      const availW = Math.max(200, vp.clientWidth - 110);
+      const availH = Math.max(200, vp.clientHeight - tbReserve - 24);
       scale = Math.min(1, availW / state.preview.width, availH / state.preview.height);
     } else {
       scale = Number(state.zoom) || 1;
     }
     state.previewScale = scale;
-    wrap.style.transform = `translate(${state.dragX}px, ${state.dragY}px) scale(${scale})`;
+    wrap.style.transform = `translate(${state.dragX}px, ${state.dragY - 18}px) scale(${scale})`;
     if (window.StudioBridge && window.StudioBridge.onZoom) window.StudioBridge.onZoom(scale);
   }
   window.addEventListener("resize", applyPreviewZoom);
@@ -491,7 +503,18 @@
   previewCanvas.addEventListener("mouseup", (e) => {
     if (state.pickMode) return;
     const { x, y } = canvasCoords(e);
+    if (window.StudioBridge && window.StudioBridge.onCanvasMouseUp && window.StudioBridge.onCanvasMouseUp(x, y)) {
+      sendUi({ event: "up", x, y });
+      return;
+    }
     sendUi({ event: "up", x, y });
+  });
+  previewCanvas.addEventListener("dblclick", (e) => {
+    if (state.pickMode) return;
+    const { x, y } = canvasCoords(e);
+    if (window.StudioBridge && window.StudioBridge.onCanvasDblClick) {
+      window.StudioBridge.onCanvasDblClick(x, y);
+    }
   });
   previewCanvas.addEventListener("wheel", (e) => {
     if (!state.path) return;
@@ -2138,6 +2161,7 @@
   // ---------- Extension Bridge ----------
   window.StudioBridge = {
     state,
+    apiGet,
     sendUi,
     applyPreviewZoom,
     toast,
@@ -2147,6 +2171,8 @@
     onThemeOpen: null,
     onZoom: null,
     tryStartDrag: null,
+    onCanvasMouseUp: null,
+    onCanvasDblClick: null,
   };
 
   // ---------- Init ----------
