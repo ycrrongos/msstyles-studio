@@ -263,8 +263,10 @@
           desktopState.recycleFull = !desktopState.recycleFull;
           renderDesktopIcons();
           B.toast(`回收站已切换为：${desktopState.recycleFull ? "已满" : "空"}`);
-        } else {
-          B.toast(`桌面图标：${meta.label} (${meta.clsid})`);
+        } else if (meta.key === "control") {
+          openDesktopApp("controls");
+        } else if (meta.key === "computer" || meta.key === "user" || meta.key === "network") {
+          openDesktopApp("explorer");
         }
       });
       host.appendChild(div);
@@ -1400,6 +1402,7 @@
     const files = [];
     if ($("#pkg-inc-theme")?.checked) files.push(`${dir}.theme`);
     if ($("#pkg-inc-msstyles")?.checked) files.push(`${dir}/${ms}${B.state.path ? "" : "  (未打开主题，请先加载 .msstyles)"}`);
+    if ($("#pkg-inc-shell")?.checked) files.push(`${dir}/Shell/NormalColor/shellstyle.dll (如存在)`);
     if ($("#pkg-inc-wallpaper")?.checked && desktopState.customWallpaperDataUrl) {
       files.push(`${dir}/Wallpapers/${desktopState.customWallpaperName || "wallpaper.png"}`);
     }
@@ -1409,8 +1412,10 @@
       }
     }
     if ($("#pkg-inc-openglass")?.checked) files.push("OpenGlass.reg");
-    if ($("#pkg-inc-installer")?.checked) files.push("Install_Theme.bat");
-    files.push("README.txt");
+    if ($("#pkg-inc-installer")?.checked) {
+      files.push("Install_Theme.bat");
+      files.push("README.txt");
+    }
 
     const treeEl = $("#pkg-tree");
     if (treeEl) {
@@ -1640,7 +1645,7 @@
   }
 
   // Package checklist live updates
-  ["#pkg-inc-theme", "#pkg-inc-msstyles", "#pkg-inc-wallpaper", "#pkg-inc-icons", "#pkg-inc-openglass", "#pkg-inc-installer"].forEach((sel) => {
+  ["#pkg-inc-theme", "#pkg-inc-msstyles", "#pkg-inc-shell", "#pkg-inc-wallpaper", "#pkg-inc-icons", "#pkg-inc-openglass", "#pkg-inc-installer"].forEach((sel) => {
     const el = $(sel);
     if (el) el.addEventListener("change", updateThemeIniAndPkgTree);
   });
@@ -1668,7 +1673,9 @@
       msstylesName: themeCfg.msstylesName.trim() || `${dir}.msstyles`,
       themeContent: $("#pkg-inc-theme").checked ? generateThemeIni() : "",
       includeMsstyles: $("#pkg-inc-msstyles").checked,
+      includeShellDir: $("#pkg-inc-shell") ? $("#pkg-inc-shell").checked : true,
       includeInstaller: $("#pkg-inc-installer").checked,
+      includeReadme: $("#pkg-inc-installer").checked,
       openglassReg: $("#pkg-inc-openglass").checked ? generateOpenGlassReg() : "",
       icons: [],
     };
@@ -1708,11 +1715,369 @@
     }
   });
 
+  $("#btn-quick-export-pkg")?.addEventListener("click", () => {
+    if (!B.state.path) {
+      B.toast("请先打开一个 .msstyles 主题文件", "error");
+      return;
+    }
+    $("#th-export-pkg")?.click();
+  });
+
+  // =========================================================================
+  // 6.5 Unified Real Windows Desktop OS (Taskbar + Start Menu + Window Logic)
+  // =========================================================================
+  const osState = {
+    currentApp: "controls", // "controls" | "explorer" | "window"
+    winStatus: "open",      // "open" | "minimized" | "closed"
+    startOpen: false,
+    shellAssets: null,
+  };
+
+  function closeStartAndCtx() {
+    osState.startOpen = false;
+    $("#win-start-menu")?.classList.add("hidden");
+    $("#tb-start-btn")?.classList.remove("open");
+    $("#desktop-ctx-menu")?.classList.add("hidden");
+    updateStartOrbVisual(false, false);
+  }
+
+  function updateStartOrbVisual(hover, pressed) {
+    const btn = $("#tb-start-btn");
+    if (!btn || !osState.shellAssets) return;
+    const a = osState.shellAssets;
+    if (a.orbNormal) {
+      btn.classList.add("has-orb");
+      const url = (pressed || osState.startOpen) && a.orbPressed
+        ? a.orbPressed
+        : hover && a.orbHover
+          ? a.orbHover
+          : a.orbNormal;
+      btn.style.backgroundImage = `url("${url}")`;
+    } else {
+      btn.classList.remove("has-orb");
+      btn.style.backgroundImage = "";
+    }
+  }
+
+  function applyShellAssetsToDesktop() {
+    const a = osState.shellAssets;
+    const tb = $("#win-taskbar");
+    const tbBg = $("#wtb-bg");
+    const wsmLeft = document.querySelector(".wsm-left");
+    const wsmRight = document.querySelector(".wsm-right");
+    const wsmGlass = document.querySelector(".wsm-glass-bg");
+    if (!tb || !tbBg) return;
+
+    if (a && a.taskbarBg) {
+      tbBg.style.backgroundImage = `url("${a.taskbarBg}")`;
+      tbBg.style.backgroundColor = og.enabled ? "rgba(255,255,255,0.08)" : "rgba(24,30,42,0.45)";
+    } else {
+      tbBg.style.backgroundImage = "";
+      tbBg.style.backgroundColor = og.enabled ? "rgba(32,48,72,0.52)" : "rgba(24,30,42,0.84)";
+    }
+
+    if (a) {
+      tb.style.setProperty("--wtb-text", a.taskbarText || "#ffffff");
+      tb.style.setProperty("--wtb-accent", a.accentColor || "#58b4ff");
+      if (wsmLeft) {
+        wsmLeft.style.backgroundImage = a.startLeft ? `url("${a.startLeft}")` : "";
+        wsmLeft.style.setProperty("--wsm-left-text", a.startLeftText || "#1c1c1c");
+      }
+      if (wsmRight) {
+        wsmRight.style.backgroundImage = a.startRight ? `url("${a.startRight}")` : "";
+        wsmRight.style.setProperty("--wsm-right-text", a.startRightText || "#1c1c1c");
+      }
+    }
+
+    // Sync OpenGlass blur & colorization onto Taskbar + Start Menu
+    const blurPx = og.enabled ? Math.max(4, Math.round(Math.max(4, Math.round((Number(og.BlurAmount) || 9) * 1.35)))) : 12;
+    tbBg.style.backdropFilter = `blur(${blurPx}px) saturate(1.3)`;
+    tbBg.style.webkitBackdropFilter = `blur(${blurPx}px) saturate(1.3)`;
+    if (wsmGlass) {
+      wsmGlass.style.backdropFilter = `blur(${blurPx + 4}px) saturate(1.3)`;
+      wsmGlass.style.webkitBackdropFilter = `blur(${blurPx + 4}px) saturate(1.3)`;
+    }
+    $("#tb-og-pill")?.classList.toggle("on", !!og.enabled);
+
+    // Apply TaskBand2 textures to taskbar buttons
+    $$(".wtb-task").forEach((btn) => {
+      const isAct = btn.classList.contains("active");
+      if (a && (a.btnActive || a.btnNormal)) {
+        btn.style.backgroundImage = `url("${isAct && a.btnActive ? a.btnActive : (a.btnNormal || "")}")`;
+      } else {
+        btn.style.backgroundImage = "";
+      }
+    });
+    updateStartOrbVisual(false, false);
+  }
+
+  async function refreshShellAssets() {
+    if (!B.state.path || !B.apiGet) return;
+    try {
+      osState.shellAssets = await B.apiGet("/api/shell_assets");
+      applyShellAssetsToDesktop();
+    } catch (_) {}
+  }
+
+  function syncTaskbarUI() {
+    const wrap = $("#stage-wrap");
+    if (wrap && B.state.path) {
+      wrap.classList.toggle("win-minimized", osState.winStatus === "minimized");
+      wrap.classList.toggle("win-closed", osState.winStatus === "closed");
+    }
+    $$(".wtb-task").forEach((btn) => {
+      const sc = btn.dataset.tbScene;
+      const isCur = sc === osState.currentApp && osState.winStatus !== "closed";
+      const isActive = isCur && osState.winStatus === "open" && B.state.windowActive !== false;
+      btn.classList.toggle("running", isCur);
+      btn.classList.toggle("active", isActive);
+    });
+    applyShellAssetsToDesktop();
+  }
+
+  function openDesktopApp(sceneName) {
+    closeStartAndCtx();
+    if (!B.state.path) {
+      B.toast("请先从左侧打开一个 .msstyles 主题文件", "error");
+      return;
+    }
+    osState.currentApp = sceneName;
+    osState.winStatus = "open";
+    syncTaskbarUI();
+    B.sendUi({ event: "scene", scene: sceneName });
+    if (!B.state.windowActive) {
+      B.sendUi({ event: "active", value: "true" });
+    }
+    B.applyPreviewZoom();
+  }
+
+  function minimizeWindow() {
+    if (!B.state.path) return;
+    osState.winStatus = "minimized";
+    syncTaskbarUI();
+    if (B.state.windowActive) {
+      B.sendUi({ event: "active", value: "false" });
+    }
+  }
+
+  function restoreWindow() {
+    if (!B.state.path) return;
+    osState.winStatus = "open";
+    syncTaskbarUI();
+    if (!B.state.windowActive) {
+      B.sendUi({ event: "active", value: "true" });
+    }
+    B.applyPreviewZoom();
+  }
+
+  function toggleMaximizeWindow() {
+    if (!B.state.path) return;
+    B.state.windowMaximized = !B.state.windowMaximized;
+    if (!B.state.windowMaximized) {
+      B.state.dragX = 0;
+      B.state.dragY = 0;
+    }
+    B.applyPreviewZoom();
+  }
+
+  function closeWindow() {
+    if (!B.state.path) return;
+    osState.winStatus = "closed";
+    B.state.windowMaximized = false;
+    syncTaskbarUI();
+    B.toast("已关闭窗口（可从任务栏、开始菜单或双击桌面图标重新打开）");
+  }
+
+  // Start button toggle
+  const startBtn = $("#tb-start-btn");
+  if (startBtn) {
+    startBtn.addEventListener("mouseenter", () => updateStartOrbVisual(true, false));
+    startBtn.addEventListener("mouseleave", () => updateStartOrbVisual(false, false));
+    startBtn.addEventListener("mousedown", (e) => {
+      e.stopPropagation();
+      updateStartOrbVisual(true, true);
+    });
+    startBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      $("#desktop-ctx-menu")?.classList.add("hidden");
+      osState.startOpen = !osState.startOpen;
+      $("#win-start-menu")?.classList.toggle("hidden", !osState.startOpen);
+      startBtn.classList.toggle("open", osState.startOpen);
+      updateStartOrbVisual(true, osState.startOpen);
+      if (osState.startOpen) {
+        const inp = $("#wsm-search");
+        if (inp) { inp.value = ""; inp.dispatchEvent(new Event("input")); }
+      }
+    });
+  }
+
+  // Taskbar app buttons: real Windows click logic (activate / minimize / restore / switch)
+  $$(".wtb-task").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeStartAndCtx();
+      const sc = btn.dataset.tbScene;
+      if (!B.state.path) {
+        B.toast("请先从左侧打开一个 .msstyles 主题文件", "error");
+        return;
+      }
+      if (sc === osState.currentApp && osState.winStatus === "open") {
+        if (B.state.windowActive === false) {
+          B.sendUi({ event: "active", value: "true" });
+        } else {
+          minimizeWindow();
+        }
+      } else if (sc === osState.currentApp && osState.winStatus === "minimized") {
+        restoreWindow();
+      } else {
+        openDesktopApp(sc);
+      }
+    });
+  });
+
+  // Tray OpenGlass quick toggle & Show Desktop sliver
+  $("#tb-og-pill")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("#btn-openglass-toggle")?.click();
+    applyShellAssetsToDesktop();
+  });
+
+  $("#tb-show-desktop")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeStartAndCtx();
+    if (!B.state.path) return;
+    if (osState.winStatus === "open") minimizeWindow();
+    else restoreWindow();
+  });
+
+  // Start Menu search filter & actions
+  $("#wsm-search")?.addEventListener("input", (e) => {
+    const q = (e.target.value || "").trim().toLowerCase();
+    $$("#wsm-app-list .wsm-item").forEach((it) => {
+      const txt = (it.textContent || "").toLowerCase();
+      it.style.display = !q || txt.includes(q) ? "" : "none";
+    });
+  });
+
+  $("#win-start-menu")?.addEventListener("mousedown", (e) => e.stopPropagation());
+  $$("#win-start-menu [data-launch-scene]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openDesktopApp(btn.dataset.launchScene);
+    });
+  });
+
+  $$("#win-start-menu [data-wsm-action]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const act = btn.dataset.wsmAction;
+      closeStartAndCtx();
+      if (act === "openglass") {
+        $("#btn-openglass-panel")?.click();
+      } else if (act === "themebuilder") {
+        B.setMode("theme");
+      } else if (act === "reset") {
+        B.state.dragX = 0;
+        B.state.dragY = 0;
+        B.state.windowMaximized = false;
+        restoreWindow();
+        B.sendUi({ event: "reset" });
+      } else if (act === "show-desktop") {
+        minimizeWindow();
+      }
+    });
+  });
+
+  // Desktop right-click context menu
+  const vpEl = $("#preview-viewport");
+  if (vpEl) {
+    vpEl.addEventListener("mousedown", (e) => {
+      if (!e.target.closest("#win-start-menu") && !e.target.closest("#tb-start-btn") && !e.target.closest("#desktop-ctx-menu")) {
+        closeStartAndCtx();
+      }
+    });
+    vpEl.addEventListener("contextmenu", (e) => {
+      if (e.target.closest("#stage-wrap") || e.target.closest("#win-taskbar") || e.target.closest("#win-start-menu")) return;
+      e.preventDefault();
+      closeStartAndCtx();
+      const ctx = $("#desktop-ctx-menu");
+      if (!ctx) return;
+      const r = vpEl.getBoundingClientRect();
+      const left = Math.min(e.clientX - r.left, Math.max(8, r.width - 210));
+      const top = Math.min(e.clientY - r.top, Math.max(8, r.height - 230));
+      ctx.style.left = `${left}px`;
+      ctx.style.top = `${top}px`;
+      ctx.classList.remove("hidden");
+    });
+  }
+
+  $$("#desktop-ctx-menu [data-ctx]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const act = btn.dataset.ctx;
+      closeStartAndCtx();
+      if (act === "controls" || act === "explorer") openDesktopApp(act);
+      else if (act === "center") { B.state.dragX = 0; B.state.dragY = 0; B.state.windowMaximized = false; restoreWindow(); }
+      else if (act === "openglass") { $("#btn-openglass-toggle")?.click(); applyShellAssetsToDesktop(); }
+      else if (act === "wallpaper") $("#desktop-wp-upload")?.click();
+      else if (act === "themebuilder") B.setMode("theme");
+    });
+  });
+
+  // Real Windows caption buttons (Minimize / Maximize / Close) & Titlebar double-click
+  function hitWidgetAt(x, y) {
+    const regions = (B.state.preview && B.state.preview.regions) || [];
+    for (let i = regions.length - 1; i >= 0; i--) {
+      const rg = regions[i];
+      if (rg.widget && x >= rg.x && x <= rg.x + rg.w && y >= rg.y && y <= rg.y + rg.h) {
+        return rg.widget;
+      }
+    }
+    return "";
+  }
+
+  B.onCanvasMouseUp = (x, y) => {
+    const w = hitWidgetAt(x, y);
+    if (w === "cap_min") { minimizeWindow(); return true; }
+    if (w === "cap_max") { toggleMaximizeWindow(); return true; }
+    if (w === "cap_close") { closeWindow(); return true; }
+    return false;
+  };
+
+  B.onCanvasDblClick = (x, y) => {
+    const cap = B.state.preview && B.state.preview.captionRect;
+    if (!cap) return;
+    if (x >= cap.x && x <= cap.x + cap.w && y >= cap.y && y <= cap.y + cap.h) {
+      const w = hitWidgetAt(x, y);
+      if (w !== "cap_min" && w !== "cap_max" && w !== "cap_close") {
+        toggleMaximizeWindow();
+      }
+    }
+  };
+
+  // Live Taskbar Clock
+  function tickTaskbarClock() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    const tEl = $("#wtb-time");
+    const dEl = $("#wtb-date");
+    if (tEl) tEl.textContent = `${hh}:${mm}`;
+    if (dEl) dEl.textContent = `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()}`;
+  }
+  tickTaskbarClock();
+  setInterval(tickTaskbarClock, 15000);
+
   // =========================================================================
   // 7. Bridge Callbacks & Boot
   // =========================================================================
-  B.onPreviewPayload = () => {
+  B.onPreviewPayload = (data) => {
+    if (data && data.scene && (data.scene === "controls" || data.scene === "explorer" || data.scene === "window")) {
+      osState.currentApp = data.scene;
+      if (osState.winStatus === "closed") osState.winStatus = "open";
+    }
     updateOpenGlassVisual();
+    syncTaskbarUI();
   };
 
   B.onZoom = () => {
@@ -1726,7 +2091,11 @@
     themeCfg.msstylesName = fileName;
     B.state.dragX = 0;
     B.state.dragY = 0;
+    B.state.windowMaximized = false;
+    osState.winStatus = "open";
     renderThemeBuilder();
+    refreshShellAssets();
+    syncTaskbarUI();
   };
 
   function escAttr(s) {
