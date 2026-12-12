@@ -716,6 +716,17 @@ fn handle_http(
             json.insert_str(1, &format!("\"changed\":{changed},"));
             respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
+        "/api/shell_assets" => {
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let json = studio_core::web::shell_assets_json(&loaded.session.style);
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
         "/api/props" => {
             let class = query_get(query, "class").unwrap_or_default();
             let part: i32 = query_get(query, "part").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -859,7 +870,9 @@ fn handle_http(
             };
             let theme_content = parsed.get("themeContent").and_then(|v| v.as_str()).unwrap_or("");
             let include_msstyles = parsed.get("includeMsstyles").and_then(|v| v.as_bool()).unwrap_or(true);
-            let include_installer = parsed.get("includeInstaller").and_then(|v| v.as_bool()).unwrap_or(true);
+            let include_shell_dir = parsed.get("includeShellDir").and_then(|v| v.as_bool()).unwrap_or(true);
+            let include_installer = parsed.get("includeInstaller").and_then(|v| v.as_bool()).unwrap_or(false);
+            let include_readme = parsed.get("includeReadme").and_then(|v| v.as_bool()).unwrap_or(false);
             let msstyles_name_raw = parsed.get("msstylesName").and_then(|v| v.as_str()).unwrap_or("");
 
             let mut zb = studio_core::package::ZipBuilder::new();
@@ -888,6 +901,48 @@ fn handle_http(
                             studio_core::package::sanitize_name(msstyles_name_raw, &default_name)
                         };
                         zb.add_file(format!("{folder}/{name}"), bytes);
+                    }
+                    // Bundle sibling Shell/ (e.g. Shell/NormalColor/shellstyle.dll) and locale .mui dirs
+                    // so extracting directly into C:\Windows\Resources\Themes installs the full theme.
+                    if include_shell_dir {
+                        if let Some(parent) = std::path::Path::new(&path_str).parent() {
+                            fn add_dir_recursive(
+                                zb: &mut studio_core::package::ZipBuilder,
+                                base: &std::path::Path,
+                                cur: &std::path::Path,
+                                zip_prefix: &str,
+                            ) {
+                                let Ok(entries) = std::fs::read_dir(cur) else { return };
+                                let mut items: Vec<_> = entries.flatten().collect();
+                                items.sort_by_key(|e| e.file_name());
+                                for entry in items {
+                                    let p = entry.path();
+                                    if p.is_dir() {
+                                        add_dir_recursive(zb, base, &p, zip_prefix);
+                                    } else if p.is_file() {
+                                        if let (Ok(rel), Ok(data)) = (p.strip_prefix(base), std::fs::read(&p)) {
+                                            let rel_str = rel.to_string_lossy().replace('\\', "/");
+                                            zb.add_file(format!("{zip_prefix}/{rel_str}"), data);
+                                        }
+                                    }
+                                }
+                            }
+                            let shell_dir = parent.join("Shell");
+                            if shell_dir.is_dir() {
+                                add_dir_recursive(&mut zb, parent, &shell_dir, &folder);
+                            }
+                            if let Ok(entries) = std::fs::read_dir(parent) {
+                                for entry in entries.flatten() {
+                                    let p = entry.path();
+                                    if p.is_dir() {
+                                        let dir_name = entry.file_name().to_string_lossy().into_owned();
+                                        if dir_name.eq_ignore_ascii_case("en-US") || dir_name.eq_ignore_ascii_case("zh-CN") {
+                                            add_dir_recursive(&mut zb, parent, &p, &folder);
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -931,10 +986,12 @@ fn handle_http(
                 zb.add_file("Install_Theme.bat", bat.into_bytes());
             }
 
-            let readme = format!(
-                "Windows Theme Package generated by msstyles Studio\r\n\r\n1. Make sure SecureUxTheme or UltraUXThemePatcher is installed on Windows 10/11.\r\n2. Run Install_Theme.bat as Administrator (or manually copy {theme_file} and the {folder}\\ folder into C:\\Windows\\Resources\\Themes\\).\r\n3. Apply the theme in Settings -> Personalization -> Themes.\r\n"
-            );
-            zb.add_file("README.txt", readme.into_bytes());
+            if include_readme {
+                let readme = format!(
+                    "Windows Theme Package generated by msstyles Studio\r\n\r\n1. Make sure SecureUxTheme or UltraUXThemePatcher is installed on Windows 10/11.\r\n2. Extract {theme_file} and the {folder}\\ folder directly into C:\\Windows\\Resources\\Themes\\.\r\n3. Apply the theme in Settings -> Personalization -> Themes.\r\n"
+                );
+                zb.add_file("README.txt", readme.into_bytes());
+            }
 
             let zip_bytes = zb.finish();
             let dl_name = format!("{folder}_ThemePack.zip");
