@@ -1,12 +1,12 @@
 //! Modern (DWM) frame metrics: presets for Windows 8/10/11 and an automatic
-//! mode that reads what it can from the theme itself.
+//! mode that reads authentic Win32/DWM metrics directly from the theme.
 //!
-//! The theme gives us the caption height (`CAPTIONBARHEIGHT`), the sizing
-//! border (`SIZINGBORDERWIDTH`) and the caption button size (DWMWindow atlas
-//! rect / frame count). Rounded corners are a DWM preference on Windows 11 and
-//! are not stored in msstyles, so the preset (or the detected platform) supplies
-//! the radius.
+//! Reads `CAPTIONBARHEIGHT` (1205), `PADDEDBORDERWIDTH` (1207),
+//! `SIZINGBORDERWIDTH` (1201), and each `DWMWindow` caption button's
+//! `ATLASRECT` / `IMAGECOUNT` / `IMAGELAYOUT` / `CONTENTMARGINS` without
+//! theme-specific width overrides.
 
+use crate::color::Margins;
 use crate::platform::Platform;
 use crate::vista::propstream::PropValue;
 use crate::vista::VisualStyle;
@@ -60,28 +60,28 @@ pub fn metrics(style: &VisualStyle, preset: ModernPreset) -> FrameMetrics {
         },
         ModernPreset::Win8 => FrameMetrics {
             radius: 0,
-            border: 1,
-            caption_height: 30,
-            button_w: 45,
-            button_h: 29,
+            border: detected.border.max(1),
+            caption_height: detected.caption_height,
+            button_w: detected.button_w,
+            button_h: detected.button_h,
             shadow: true,
             label: "Win8 预设".to_string(),
         },
         ModernPreset::Win10 => FrameMetrics {
             radius: 0,
-            border: 1,
-            caption_height: 30,
-            button_w: 46,
-            button_h: 30,
+            border: detected.border.max(1),
+            caption_height: detected.caption_height,
+            button_w: detected.button_w,
+            button_h: detected.button_h,
             shadow: true,
             label: "Win10 预设".to_string(),
         },
         ModernPreset::Win11 => FrameMetrics {
             radius: 8,
-            border: 1,
-            caption_height: 32,
-            button_w: 46,
-            button_h: 30,
+            border: detected.border.max(1),
+            caption_height: detected.caption_height.max(32),
+            button_w: detected.button_w,
+            button_h: detected.button_h,
             shadow: true,
             label: "Win11 预设".to_string(),
         },
@@ -99,16 +99,30 @@ fn detected_name(platform: Platform) -> &'static str {
     }
 }
 
-/// Reads what the theme exposes; falls back to Win11-ish values.
+/// Reads authentic Win32/DWM frame metrics from `sysmetrics` and `DWMWindow`.
 fn detect(style: &VisualStyle) -> FrameMetrics {
+    // Stock Win32 metrics: CAPTIONBARHEIGHT (1205), PADDEDBORDERWIDTH (1207),
+    // SIZINGBORDERWIDTH (1201). On Win10/11 uDWM, total titlebar height is
+    // CAPTIONBARHEIGHT + PADDEDBORDERWIDTH + 4 (e.g. 22 + 4 + 4 = 30px on Win10).
     let caption_metric = system_int(style, 1205).unwrap_or(22);
-    let border = system_int(style, 1201).unwrap_or(1).clamp(0, 4);
-    let (button_w, button_h) = atlas_button(style).unwrap_or((46, 30));
+    let padded_border = system_int(style, 1207).unwrap_or(4).max(0);
+    let border = system_int(style, 1201).unwrap_or(1).max(0);
+    let base_caption = (caption_metric + padded_border + 4).max(24);
+    let caption_height = if style.platform == Platform::Win11 {
+        base_caption.max(32)
+    } else {
+        base_caption
+    };
+
+    // Logical caption button size directly from DWMWindow atlas slice minus CONTENTMARGINS.
+    let (button_w, raw_button_h) =
+        atlas_button_logical_size(style, 3).unwrap_or((46, caption_height));
+    let button_h = raw_button_h.clamp(16, caption_height);
     let radius = if style.platform == Platform::Win11 { 8 } else { 0 };
     FrameMetrics {
         radius,
         border,
-        caption_height: (caption_metric + 8).max(button_h + 6).max(30),
+        caption_height,
         button_w,
         button_h,
         shadow: true,
@@ -127,21 +141,37 @@ fn system_int(style: &VisualStyle, name_id: i32) -> Option<i32> {
         })
 }
 
-/// Caption button size from `DWMWindow` part 3 (`BUTTONACTIVECAPTION`): the
-/// atlas rect covers all `IMAGECOUNT` frames stacked vertically.
-fn atlas_button(style: &VisualStyle) -> Option<(i32, i32)> {
-    let map = style.effective_prop_map("DWMWindow", 3, 0);
+/// Logical caption button size for a specific `DWMWindow` button part
+/// (e.g. 3/4 Max/Restore, 5/6 Min, 7/8 Close): reads `ATLASRECT` (8002),
+/// divides by `IMAGECOUNT` (2401) along `IMAGELAYOUT` (4011), and subtracts
+/// `CONTENTMARGINS` (3602) outset — matching Windows `uDWM.dll` button layout.
+pub fn atlas_button_logical_size(style: &VisualStyle, part_id: i32) -> Option<(i32, i32)> {
+    let map = style.effective_prop_map("DWMWindow", part_id, 0);
     let rect = match map.get(&8002)?.value {
         PropValue::Rect(rect) => rect,
         _ => return None,
     };
-    let count = match map.get(&2401)?.value {
-        PropValue::Int(value) if value > 0 => value,
+    let count = match map.get(&2401).map(|p| &p.value) {
+        Some(PropValue::Int(value)) if *value > 0 => *value,
         _ => 1,
     };
-    let height = rect.height() / count;
-    if rect.width() <= 0 || height <= 0 {
+    let horizontal = matches!(
+        map.get(&4011).map(|p| &p.value),
+        Some(PropValue::Enum(1))
+    );
+    let (slice_w, slice_h) = if horizontal {
+        (rect.width() / count, rect.height())
+    } else {
+        (rect.width(), rect.height() / count)
+    };
+    if slice_w <= 0 || slice_h <= 0 {
         return None;
     }
-    Some((rect.width(), height))
+    let cm = match map.get(&3602).map(|p| &p.value) {
+        Some(PropValue::Margins(m)) => *m,
+        _ => Margins::default(),
+    };
+    let logical_w = (slice_w - cm.left - cm.right).max(16);
+    let logical_h = (slice_h - cm.top - cm.bottom).max(16);
+    Some((logical_w, logical_h))
 }

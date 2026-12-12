@@ -1,11 +1,14 @@
-//! Generic PE resource writer.
+//! Cross-platform PE resource writer.
 //!
-//! Both the image editor and the property editor save by replacing exactly one
-//! resource with `BeginUpdateResource` / `UpdateResource` / `EndUpdateResource`.
-//! Everything else in the file stays byte-for-byte identical, and the first
-//! write creates a `.msstyles.bak` next to the original.
+//! Uses `studio_pe::write_resources` to rebuild the `.rsrc` section in pure
+//! Rust, so saving `.msstyles` files works identically on Windows, Linux, and
+//! macOS. Untouched sections and headers stay preserved, any stale Authenticode
+//! signature directory is cleared, `SizeOfImage` and PE checksum are updated,
+//! and writes are performed atomically via a temporary sibling file.
 
 use std::path::Path;
+
+use studio_pe::ResId;
 
 #[derive(Clone, Copy, Debug)]
 pub enum ResourceName<'a> {
@@ -13,6 +16,24 @@ pub enum ResourceName<'a> {
     Id(u16),
     /// Named resource, e.g. `VARIANT/NORMAL`.
     Named(&'a str),
+}
+
+impl ResourceName<'_> {
+    fn to_res_id(self) -> ResId {
+        match self {
+            ResourceName::Id(id) => ResId::Id(id),
+            ResourceName::Named(name) => ResId::name(name),
+        }
+    }
+}
+
+/// One resource replacement in a batch write.
+#[derive(Clone, Debug)]
+pub struct ResourcePatch<'a> {
+    pub kind: &'a str,
+    pub name: ResourceName<'a>,
+    pub lang: u16,
+    pub data: &'a [u8],
 }
 
 /// Creates `<file>.msstyles.bak` once, so repeated saves keep the original.
@@ -24,7 +45,7 @@ pub fn backup_once(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(windows)]
+/// Replaces a single resource in the PE file at `path`.
 pub fn write(
     path: &Path,
     kind: &str,
@@ -32,71 +53,60 @@ pub fn write(
     lang: u16,
     data: &[u8],
 ) -> Result<(), String> {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
+    write_batch(
+        path,
+        &[ResourcePatch {
+            kind,
+            name,
+            lang,
+            data,
+        }],
+    )
+}
 
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn BeginUpdateResourceW(file_name: *const u16, delete_existing: i32) -> *mut core::ffi::c_void;
-        fn UpdateResourceW(
-            handle: *mut core::ffi::c_void,
-            kind: *const u16,
-            name: *const u16,
-            language: u16,
-            data: *const core::ffi::c_void,
-            size: u32,
-        ) -> i32;
-        fn EndUpdateResourceW(handle: *mut core::ffi::c_void, discard: i32) -> i32;
-        fn GetLastError() -> u32;
+/// Replaces multiple resources in a single atomic PE `.rsrc` rebuild.
+pub fn write_batch(path: &Path, patches: &[ResourcePatch<'_>]) -> Result<(), String> {
+    let original = std::fs::read(path).map_err(|e| format!("无法读取文件：{e}"))?;
+    let mut set = studio_pe::read_resources(&original).map_err(|e| format!("读取 PE 资源失败：{e}"))?;
+
+    for patch in patches {
+        let kind_id = ResId::name(patch.kind);
+        let name_id = patch.name.to_res_id();
+        // Preserve original codepage if the resource already existed.
+        let codepage = set
+            .get_lang(&kind_id, &name_id, patch.lang)
+            .or_else(|| set.get(&kind_id, &name_id))
+            .map(|r| r.codepage)
+            .unwrap_or(0);
+        set.set(studio_pe::Resource {
+            kind: kind_id,
+            name: name_id,
+            lang: patch.lang,
+            codepage,
+            data: patch.data.to_vec(),
+        });
     }
 
-    let wide_path: Vec<u16> = OsStr::new(path)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let wide_kind: Vec<u16> = kind.encode_utf16().chain(std::iter::once(0)).collect();
-    let wide_name: Option<Vec<u16>> = match name {
-        ResourceName::Id(_) => None,
-        ResourceName::Named(text) => Some(text.encode_utf16().chain(std::iter::once(0)).collect()),
-    };
-    let name_ptr = match (&wide_name, name) {
-        (Some(wide), _) => wide.as_ptr(),
-        (None, ResourceName::Id(id)) => id as usize as *const u16,
-        (None, ResourceName::Named(_)) => unreachable!(),
-    };
+    let rebuilt = studio_pe::write_resources(&original, &set)
+        .map_err(|e| format!("重建 PE 资源段失败：{e}"))?;
 
-    unsafe {
-        let handle = BeginUpdateResourceW(wide_path.as_ptr(), 0);
-        if handle.is_null() {
-            return Err(format!("无法打开文件进行写入（error {}）", GetLastError()));
+    // Write atomically via a temporary file in the same directory so a failed
+    // write can never truncate or corrupt the target theme.
+    let tmp = tmp_path_for(path);
+    std::fs::write(&tmp, &rebuilt).map_err(|e| format!("写入临时文件失败：{e}"))?;
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        // Fallback for platforms/filesystems where rename over existing fails.
+        if let Err(copy_err) = std::fs::write(path, &rebuilt) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("写入目标文件失败：{err} / {copy_err}"));
         }
-        let ok = UpdateResourceW(
-            handle,
-            wide_kind.as_ptr(),
-            name_ptr,
-            lang,
-            data.as_ptr() as *const core::ffi::c_void,
-            data.len() as u32,
-        );
-        if ok == 0 {
-            let code = GetLastError();
-            EndUpdateResourceW(handle, 1);
-            return Err(format!("UpdateResource 失败（error {code}）"));
-        }
-        if EndUpdateResourceW(handle, 0) == 0 {
-            return Err(format!("写入文件失败（error {}）", GetLastError()));
-        }
+        let _ = std::fs::remove_file(&tmp);
     }
     Ok(())
 }
 
-#[cfg(not(windows))]
-pub fn write(
-    _path: &Path,
-    _kind: &str,
-    _name: ResourceName<'_>,
-    _lang: u16,
-    _data: &[u8],
-) -> Result<(), String> {
-    Err("写回主题目前只支持 Windows".to_string())
+fn tmp_path_for(path: &Path) -> std::path::PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(format!(".tmp.{}", std::process::id()));
+    std::path::PathBuf::from(os)
 }

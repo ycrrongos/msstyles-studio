@@ -170,13 +170,17 @@ impl Canvas {
             if right <= left || bottom <= top {
                 return;
             }
+            let min_x = src.left.max(0) as u32;
+            let min_y = src.top.max(0) as u32;
+            let max_x = (src.right - 1).max(src.left).max(0) as u32;
+            let max_y = (src.bottom - 1).max(src.top).max(0) as u32;
             let fx = dst.width() as f64 / sw as f64;
             let fy = dst.height() as f64 / sh as f64;
             for y in top..bottom {
                 let sy = src.top as f64 + (y - dst.top) as f64 / fy;
                 for x in left..right {
                     let sx = src.left as f64 + (x - dst.left) as f64 / fx;
-                    let color = bitmap.sample_bilinear(sx, sy);
+                    let color = bitmap.sample_bilinear_clamped(sx, sy, min_x, min_y, max_x, max_y);
                     self.put(x, y, modulate(color, alpha));
                 }
             }

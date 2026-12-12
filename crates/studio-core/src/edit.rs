@@ -77,17 +77,24 @@ fn find_record(
     state: i32,
     name_id: i32,
 ) -> Option<(&Record, i32)> {
-    let matches = |record: &&Record, wanted_state: i32| {
+    let matches = |record: &&Record, wanted_part: i32, wanted_state: i32| {
         record.header.class_id == class_id
-            && record.header.part_id == part
+            && record.header.part_id == wanted_part
             && record.header.state_id == wanted_state
             && record.header.name_id == name_id
     };
-    if let Some(record) = records.iter().rev().find(|r| matches(r, state)) {
+    if let Some(record) = records.iter().rev().find(|r| matches(r, part, state)) {
         return Some((record, state));
     }
     if state != 0 {
-        if let Some(record) = records.iter().rev().find(|r| matches(r, 0)) {
+        if let Some(record) = records.iter().rev().find(|r| matches(r, part, 0)) {
+            return Some((record, 0));
+        }
+    }
+    // Also fall back to class-level defaults `(class_id, 0, 0)`, matching
+    // `effective_props()` / `PropSource::Class`.
+    if part != 0 {
+        if let Some(record) = records.iter().rev().find(|r| matches(r, 0, 0)) {
             return Some((record, 0));
         }
     }
@@ -96,7 +103,11 @@ fn find_record(
 
 fn patch(data: &mut [u8], record: &Record, value: &PropValue) -> Result<(), String> {
     let encoded = encode(value)?;
-    if record.header.short_flag != 0 {
+    // Match `propstream.rs`: inline (short) values live in `header.short_flag`
+    // at `header_at + 20` specifically for type IDs 206 (FILENAME), 243
+    // (FILENAME_LITE), 213 (DISKSTREAM), and 210 (FONT).
+    let is_inline_header_type = matches!(record.header.type_id, 206 | 243 | 213 | 210);
+    if is_inline_header_type {
         if encoded.len() > 4 {
             return Err("这个属性是短格式（值在头部），但新值超过 4 字节".to_string());
         }

@@ -1,10 +1,14 @@
-//! Decoding of the `IMAGE` resources.
+//! Decoding of the `IMAGE` and `STREAM` resources.
 //!
 //! `.msstyles` stores images as PNG. Windows composites them as
 //! **premultiplied** alpha (see `docs/方案.md` §11.4), while the renderer works
 //! in straight alpha, so decoding un-premultiplies. Some vendor themes ship
 //! straight alpha; those are detected per image (a straight-alpha image can
 //! have a channel larger than alpha, a premultiplied one cannot).
+//!
+//! When importing straight-alpha PNGs from the browser or external editors,
+//! use [`decode_png_straight`] so dark semi-transparent pixels are never
+//! mistakenly un-premultiplied a second time.
 
 use std::fmt;
 
@@ -57,17 +61,41 @@ impl Bitmap {
         }
     }
 
-    /// Samples with bilinear filtering; used when an image is stretched.
+    /// Samples with premultiplied alpha-weighted bilinear filtering across the
+    /// full bitmap; prevents dark halos around transparent edges.
     pub fn sample_bilinear(&self, u: f64, v: f64) -> Color {
         if self.width == 0 || self.height == 0 {
             return Color::TRANSPARENT;
         }
-        let x = u.clamp(0.0, (self.width - 1) as f64);
-        let y = v.clamp(0.0, (self.height - 1) as f64);
+        self.sample_bilinear_clamped(u, v, 0, 0, self.width - 1, self.height - 1)
+    }
+
+    /// Samples with premultiplied alpha-weighted bilinear filtering, clamping
+    /// sample taps strictly to `[min_x..=max_x, min_y..=max_y]` so sub-rects
+    /// (sprite frames / atlas tiles) never bleed pixels from adjacent tiles.
+    pub fn sample_bilinear_clamped(
+        &self,
+        u: f64,
+        v: f64,
+        min_x: u32,
+        min_y: u32,
+        max_x: u32,
+        max_y: u32,
+    ) -> Color {
+        if self.width == 0 || self.height == 0 {
+            return Color::TRANSPARENT;
+        }
+        let lo_x = min_x.min(self.width - 1);
+        let hi_x = max_x.min(self.width - 1).max(lo_x);
+        let lo_y = min_y.min(self.height - 1);
+        let hi_y = max_y.min(self.height - 1).max(lo_y);
+
+        let x = u.clamp(lo_x as f64, hi_x as f64);
+        let y = v.clamp(lo_y as f64, hi_y as f64);
         let x0 = x.floor() as u32;
         let y0 = y.floor() as u32;
-        let x1 = (x0 + 1).min(self.width - 1);
-        let y1 = (y0 + 1).min(self.height - 1);
+        let x1 = (x0 + 1).min(hi_x);
+        let y1 = (y0 + 1).min(hi_y);
         let fx = x - x0 as f64;
         let fy = y - y0 as f64;
 
@@ -76,30 +104,48 @@ impl Bitmap {
         let p01 = self.get(x0, y1);
         let p11 = self.get(x1, y1);
 
-        let lerp = |a: u8, b: u8, t: f64| a as f64 + (b as f64 - a as f64) * t;
-        let top = Color {
-            r: lerp(p00.r, p10.r, fx).round() as u8,
-            g: lerp(p00.g, p10.g, fx).round() as u8,
-            b: lerp(p00.b, p10.b, fx).round() as u8,
-            a: lerp(p00.a, p10.a, fx).round() as u8,
-        };
-        let bottom = Color {
-            r: lerp(p01.r, p11.r, fx).round() as u8,
-            g: lerp(p01.g, p11.g, fx).round() as u8,
-            b: lerp(p01.b, p11.b, fx).round() as u8,
-            a: lerp(p01.a, p11.a, fx).round() as u8,
-        };
+        let w00 = (1.0 - fx) * (1.0 - fy);
+        let w10 = fx * (1.0 - fy);
+        let w01 = (1.0 - fx) * fy;
+        let w11 = fx * fy;
+
+        let a00 = p00.a as f64;
+        let a10 = p10.a as f64;
+        let a01 = p01.a as f64;
+        let a11 = p11.a as f64;
+
+        let a = w00 * a00 + w10 * a10 + w01 * a01 + w11 * a11;
+        if a <= 0.5 {
+            return Color::TRANSPARENT;
+        }
+        let r = (w00 * p00.r as f64 * a00
+            + w10 * p10.r as f64 * a10
+            + w01 * p01.r as f64 * a01
+            + w11 * p11.r as f64 * a11)
+            / a;
+        let g = (w00 * p00.g as f64 * a00
+            + w10 * p10.g as f64 * a10
+            + w01 * p01.g as f64 * a01
+            + w11 * p11.g as f64 * a11)
+            / a;
+        let b = (w00 * p00.b as f64 * a00
+            + w10 * p10.b as f64 * a10
+            + w01 * p01.b as f64 * a01
+            + w11 * p11.b as f64 * a11)
+            / a;
+
         Color {
-            r: lerp(top.r, bottom.r, fy).round() as u8,
-            g: lerp(top.g, bottom.g, fy).round() as u8,
-            b: lerp(top.b, bottom.b, fy).round() as u8,
-            a: lerp(top.a, bottom.a, fy).round() as u8,
+            r: r.round().clamp(0.0, 255.0) as u8,
+            g: g.round().clamp(0.0, 255.0) as u8,
+            b: b.round().clamp(0.0, 255.0) as u8,
+            a: a.round().clamp(0.0, 255.0) as u8,
         }
     }
 }
 
-/// Decodes a PNG from memory. The result is straight (non-premultiplied) RGBA.
-pub fn decode_png(data: &[u8]) -> Result<Bitmap, ImageError> {
+/// Decodes a standard straight-alpha PNG from memory without applying any
+/// premultiplied-alpha heuristic. Use this for user-supplied / browser PNGs.
+pub fn decode_png_straight(data: &[u8]) -> Result<Bitmap, ImageError> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| ImageError::Png(e.to_string()))?;
@@ -125,7 +171,6 @@ pub fn decode_png(data: &[u8]) -> Result<Bitmap, ImageError> {
         return Err(ImageError::Png("decoded buffer is shorter than the image".into()));
     }
 
-    // First pass: straight RGBA.
     let mut pixels = Vec::with_capacity((width as usize) * (height as usize));
     match channels {
         4 => {
@@ -151,26 +196,39 @@ pub fn decode_png(data: &[u8]) -> Result<Bitmap, ImageError> {
         _ => unreachable!(),
     }
 
+    Ok(Bitmap {
+        width,
+        height,
+        pixels,
+    })
+}
+
+/// Decodes a theme PNG resource from memory. The result is straight
+/// (non-premultiplied) RGBA.
+pub fn decode_png(data: &[u8]) -> Result<Bitmap, ImageError> {
+    let mut bitmap = decode_png_straight(data)?;
+
     // A channel larger than alpha can only come from straight alpha; a
     // premultiplied image keeps every channel <= alpha.
-    let looks_straight = pixels
+    let looks_straight = bitmap
+        .pixels
         .iter()
         .any(|p| p.a > 0 && (p.r > p.a || p.g > p.a || p.b > p.a));
     if looks_straight {
-        return Ok(Bitmap { width, height, pixels });
+        return Ok(bitmap);
     }
 
-    for p in &mut pixels {
+    for p in &mut bitmap.pixels {
         if p.a == 0 {
             *p = Color::TRANSPARENT;
         } else if p.a < 255 {
             let a = p.a as u32;
-            p.r = (p.r as u32 * 255 / a).min(255) as u8;
-            p.g = (p.g as u32 * 255 / a).min(255) as u8;
-            p.b = (p.b as u32 * 255 / a).min(255) as u8;
+            p.r = ((p.r as u32 * 255 + a / 2) / a).min(255) as u8;
+            p.g = ((p.g as u32 * 255 + a / 2) / a).min(255) as u8;
+            p.b = ((p.b as u32 * 255 + a / 2) / a).min(255) as u8;
         }
     }
-    Ok(Bitmap { width, height, pixels })
+    Ok(bitmap)
 }
 
 /// Encodes a bitmap as RGBA PNG (used by `studio preview` and tests).
@@ -201,18 +259,31 @@ mod tests {
         let mut bmp = Bitmap::new(4, 3, Color::rgba(10, 20, 30, 128));
         bmp.set(1, 1, Color::rgb(255, 0, 0));
         let data = encode_png(&bmp).unwrap();
-        let decoded = decode_png(&data).unwrap();
+        let decoded = decode_png_straight(&data).unwrap();
         assert_eq!(decoded.width, 4);
         assert_eq!(decoded.height, 3);
         assert_eq!(decoded.get(1, 1), Color::rgb(255, 0, 0));
-        assert_eq!(decoded.get(0, 0).a, 128);
+        assert_eq!(decoded.get(0, 0), Color::rgba(10, 20, 30, 128));
     }
 
     #[test]
-    fn bilinear_interpolates() {
-        let mut bmp = Bitmap::new(2, 1, Color::BLACK);
+    fn bilinear_interpolates_without_dark_halo() {
+        let mut bmp = Bitmap::new(2, 1, Color::TRANSPARENT);
         bmp.set(1, 0, Color::WHITE);
         let mid = bmp.sample_bilinear(0.5, 0.0);
-        assert!((mid.r as i32 - 128).abs() <= 1, "{mid:?}");
+        // White blended with transparent must stay pure white at ~50% alpha,
+        // never grey!
+        assert_eq!(mid.r, 255);
+        assert_eq!(mid.g, 255);
+        assert_eq!(mid.b, 255);
+        assert!((mid.a as i32 - 128).abs() <= 1, "{mid:?}");
+    }
+
+    #[test]
+    fn bilinear_clamped_does_not_bleed_adjacent_frame() {
+        let mut bmp = Bitmap::new(2, 1, Color::rgb(255, 0, 0));
+        bmp.set(1, 0, Color::rgb(0, 0, 255));
+        let edge = bmp.sample_bilinear_clamped(0.9, 0.0, 0, 0, 0, 0);
+        assert_eq!(edge, Color::rgb(255, 0, 0));
     }
 }

@@ -581,6 +581,7 @@ fn write_regions_json(scene: &studio_core::render::Scene, kind: &str, path: &std
 const UI_INDEX: &str = include_str!("../../../app/ui/index.html");
 const UI_APP_JS: &str = include_str!("../../../app/ui/app.js");
 const UI_STYLE_CSS: &str = include_str!("../../../app/ui/style.css");
+const UI_EXTENSIONS_JS: &str = include_str!("../../../app/ui/extensions.js");
 
 struct LoadedStyle {
     session: studio_core::Session,
@@ -592,10 +593,21 @@ fn serve(port: u16, initial: Option<PathBuf>) -> Result<(), String> {
 
     let state: Arc<Mutex<Option<LoadedStyle>>> = Arc::new(Mutex::new(None));
 
-    if let Some(path) = initial {
+    let effective_initial = initial.or_else(|| {
+        let dir = std::env::var("STUDIO_FIXTURES").unwrap_or_else(|_| "fixtures".to_string());
+        let candidates = [
+            PathBuf::from(&dir).join("aero-win10.msstyles"),
+            PathBuf::from(&dir).join("aero-win11.msstyles"),
+            PathBuf::from("themes/NekohaShizuku/NekohaShizuku.msstyles"),
+            PathBuf::from(r"C:\Windows\Resources\Themes\aero\aero.msstyles"),
+        ];
+        candidates.into_iter().find(|p| p.exists())
+    });
+
+    if let Some(path) = effective_initial {
         let style = VisualStyle::from_file(&path).map_err(|e| e.to_string())?;
         println!(
-            "已载入 {}（{}，{} 类 / {} 属性）",
+            "已默认载入 {}（{}，{} 类 / {} 属性）",
             path.display(),
             style.platform,
             style.stats.classes,
@@ -638,6 +650,7 @@ fn handle_http(
         "/" | "/index.html" => respond(&mut stream, 200, "text/html; charset=utf-8", UI_INDEX.as_bytes()),
         "/app.js" => respond(&mut stream, 200, "text/javascript; charset=utf-8", UI_APP_JS.as_bytes()),
         "/style.css" => respond(&mut stream, 200, "text/css; charset=utf-8", UI_STYLE_CSS.as_bytes()),
+        "/extensions.js" => respond(&mut stream, 200, "text/javascript; charset=utf-8", UI_EXTENSIONS_JS.as_bytes()),
         "/api/samples" => {
             let dir = std::env::var("STUDIO_FIXTURES").unwrap_or_else(|_| "fixtures".to_string());
             let json = studio_core::web::samples_json(std::path::Path::new(&dir));
@@ -714,6 +727,62 @@ fn handle_http(
             json.insert_str(1, &format!("\"changed\":{changed},"));
             respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
+        "/api/summary" => {
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let json = studio_core::web::summary_json(&loaded.session.path, &loaded.session.style);
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
+        "/api/element_preview" => {
+            let class = query_get(query, "class").unwrap_or_default();
+            let part: i32 = query_get(query, "part").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let state_id: i32 = query_get(query, "stateId").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let json = studio_core::web::element_preview_json(&loaded.session.style, &class, part, state_id);
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
+        "/api/render_window" => {
+            let scene_name = query_get(query, "scene").unwrap_or_else(|| "controls".to_string());
+            let w: Option<i32> = query_get(query, "w").and_then(|v| v.parse().ok());
+            let h: Option<i32> = query_get(query, "h").and_then(|v| v.parse().ok());
+            let active = query_get(query, "active").map(|v| matches!(v.as_str(), "true" | "1")).unwrap_or(true);
+            let maximized = query_get(query, "maximized").map(|v| matches!(v.as_str(), "true" | "1")).unwrap_or(false);
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let kind = studio_core::SceneKind::from_name(&scene_name);
+            let sc = loaded.session.render_detached(kind, w, h, active, maximized);
+            match studio_core::web::preview_json(&sc) {
+                Ok(json) => respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes()),
+                Err(e) => respond(&mut stream, 500, "text/plain; charset=utf-8", e.as_bytes()),
+            }
+        }
+        "/api/shell_assets" => {
+            let guard = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+            };
+            let Some(loaded) = guard.as_ref() else {
+                return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
+            };
+            let json = studio_core::web::shell_assets_json(&loaded.session.style, Some(&loaded.session.path));
+            respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
+        }
         "/api/props" => {
             let class = query_get(query, "class").unwrap_or_default();
             let part: i32 = query_get(query, "part").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -741,15 +810,19 @@ fn handle_http(
             let Some(loaded) = guard.as_ref() else {
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
-            let images = studio_core::images::list_images(&loaded.session.style);
+            let images = studio_core::images::list_all_images(&loaded.session.style);
             let mut json = String::from("{\"images\":[");
             for (i, meta) in images.iter().enumerate() {
                 if i > 0 {
                     json.push(',');
                 }
                 json.push_str(&format!(
-                    "{{\"id\":{},\"width\":{},\"height\":{},\"bytes\":{}}}",
-                    meta.id, meta.width, meta.height, meta.bytes
+                    "{{\"id\":{},\"kind\":{},\"width\":{},\"height\":{},\"bytes\":{}}}",
+                    meta.id,
+                    studio_core::web::json_str(meta.kind),
+                    meta.width,
+                    meta.height,
+                    meta.bytes
                 ));
             }
             json.push_str("]}");
@@ -757,6 +830,9 @@ fn handle_http(
         }
         "/api/image" => {
             let id: i32 = query_get(query, "id").and_then(|v| v.parse().ok()).unwrap_or(-1);
+            let kind = query_get(query, "kind").unwrap_or_else(|| "IMAGE".to_string());
+            let is_stream = kind.eq_ignore_ascii_case("STREAM");
+            let kind_norm = if is_stream { "STREAM" } else { "IMAGE" };
             let guard = match state.lock() {
                 Ok(g) => g,
                 Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
@@ -764,7 +840,12 @@ fn handle_http(
             let Some(loaded) = guard.as_ref() else {
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
-            let Some(png) = studio_core::images::image_png(&loaded.session.style, id) else {
+            let png = if is_stream {
+                studio_core::images::stream_png(&loaded.session.style, id)
+            } else {
+                studio_core::images::image_png(&loaded.session.style, id)
+            };
+            let Some(png) = png else {
                 return respond(&mut stream, 404, "text/plain; charset=utf-8", "没有这张图片".as_bytes());
             };
             let (width, height) = match studio_core::render::decode_png(&png) {
@@ -773,12 +854,15 @@ fn handle_http(
                     return respond(&mut stream, 500, "text/plain; charset=utf-8", error.to_string().as_bytes())
                 }
             };
+            let usage = studio_core::images::image_usage_json(&loaded.session.style, id, kind_norm);
             let json = format!(
-                "{{\"id\":{},\"width\":{},\"height\":{},\"png\":\"data:image/png;base64,{}\"}}",
+                "{{\"id\":{},\"kind\":{},\"width\":{},\"height\":{},\"png\":\"data:image/png;base64,{}\",\"usage\":{}}}",
                 id,
+                studio_core::web::json_str(kind_norm),
                 width,
                 height,
-                studio_core::web::base64(&png)
+                studio_core::web::base64(&png),
+                usage
             );
             respond(&mut stream, 200, "application/json; charset=utf-8", json.as_bytes())
         }
@@ -787,6 +871,8 @@ fn handle_http(
             let Some(id) = json_number(&text, "id") else {
                 return respond(&mut stream, 400, "text/plain; charset=utf-8", "missing id".as_bytes());
             };
+            let kind = json_string(&text, "kind").unwrap_or_else(|| "IMAGE".to_string());
+            let is_stream = kind.eq_ignore_ascii_case("STREAM");
             let Some(data_url) = json_string(&text, "png") else {
                 return respond(&mut stream, 400, "text/plain; charset=utf-8", "missing png".as_bytes());
             };
@@ -803,8 +889,14 @@ fn handle_http(
                 return respond(&mut stream, 409, "text/plain; charset=utf-8", "还没有打开主题".as_bytes());
             };
             let path = std::path::PathBuf::from(&loaded.session.path);
-            let lang = studio_core::images::image_language(&loaded.session.style, id);
-            if let Err(error) = studio_core::images::save_image(&path, id, &bytes, lang) {
+            let save_res = if is_stream {
+                let lang = studio_core::images::stream_language(&loaded.session.style, id);
+                studio_core::images::save_stream(&path, id, &bytes, lang)
+            } else {
+                let lang = studio_core::images::image_language(&loaded.session.style, id);
+                studio_core::images::save_image(&path, id, &bytes, lang)
+            };
+            if let Err(error) = save_res {
                 return respond(&mut stream, 500, "text/plain; charset=utf-8", error.as_bytes());
             }
             if let Err(error) = loaded.session.reload() {
@@ -839,6 +931,150 @@ fn handle_http(
                 }
                 Err(error) => respond(&mut stream, 400, "text/plain; charset=utf-8", error.as_bytes()),
             }
+        }
+        "/api/export_package" if is_post => {
+            let text = String::from_utf8_lossy(&body);
+            let parsed = match studio_core::json::parse(&text) {
+                Ok(v) => v,
+                Err(e) => return respond(&mut stream, 400, "text/plain; charset=utf-8", format!("JSON 解析失败：{e}").as_bytes()),
+            };
+            let folder_raw = parsed.get("folderName").and_then(|v| v.as_str()).unwrap_or("CustomTheme");
+            let folder = studio_core::package::sanitize_name(folder_raw, "CustomTheme");
+            let theme_file_raw = parsed.get("themeFileName").and_then(|v| v.as_str()).unwrap_or("");
+            let theme_file = if theme_file_raw.trim().is_empty() {
+                format!("{folder}.theme")
+            } else {
+                let s = studio_core::package::sanitize_name(theme_file_raw, &folder);
+                if s.to_ascii_lowercase().ends_with(".theme") { s } else { format!("{s}.theme") }
+            };
+            let theme_content = parsed.get("themeContent").and_then(|v| v.as_str()).unwrap_or("");
+            let include_msstyles = parsed.get("includeMsstyles").and_then(|v| v.as_bool()).unwrap_or(true);
+            let include_shell_dir = parsed.get("includeShellDir").and_then(|v| v.as_bool()).unwrap_or(true);
+            let include_installer = parsed.get("includeInstaller").and_then(|v| v.as_bool()).unwrap_or(false);
+            let include_readme = parsed.get("includeReadme").and_then(|v| v.as_bool()).unwrap_or(false);
+            let msstyles_name_raw = parsed.get("msstylesName").and_then(|v| v.as_str()).unwrap_or("");
+
+            let mut zb = studio_core::package::ZipBuilder::new();
+            if !theme_content.is_empty() {
+                let crlf = theme_content.replace("\r\n", "\n").replace('\n', "\r\n");
+                zb.add_file(&theme_file, crlf.into_bytes());
+            }
+
+            if include_msstyles {
+                let ms_path = {
+                    let guard = match state.lock() {
+                        Ok(g) => g,
+                        Err(_) => return respond(&mut stream, 500, "text/plain; charset=utf-8", "state lock".as_bytes()),
+                    };
+                    guard.as_ref().map(|l| l.session.path.clone())
+                };
+                if let Some(path_str) = ms_path {
+                    if let Ok(bytes) = std::fs::read(&path_str) {
+                        let default_name = std::path::Path::new(&path_str)
+                            .file_name()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| format!("{folder}.msstyles"));
+                        let name = if msstyles_name_raw.trim().is_empty() {
+                            default_name
+                        } else {
+                            studio_core::package::sanitize_name(msstyles_name_raw, &default_name)
+                        };
+                        zb.add_file(format!("{folder}/{name}"), bytes);
+                    }
+                    // Bundle sibling Shell/ (e.g. Shell/NormalColor/shellstyle.dll) and locale .mui dirs
+                    // so extracting directly into C:\Windows\Resources\Themes installs the full theme.
+                    if include_shell_dir {
+                        if let Some(parent) = std::path::Path::new(&path_str).parent() {
+                            fn add_dir_recursive(
+                                zb: &mut studio_core::package::ZipBuilder,
+                                base: &std::path::Path,
+                                cur: &std::path::Path,
+                                zip_prefix: &str,
+                            ) {
+                                let Ok(entries) = std::fs::read_dir(cur) else { return };
+                                let mut items: Vec<_> = entries.flatten().collect();
+                                items.sort_by_key(|e| e.file_name());
+                                for entry in items {
+                                    let p = entry.path();
+                                    if p.is_dir() {
+                                        add_dir_recursive(zb, base, &p, zip_prefix);
+                                    } else if p.is_file() {
+                                        if let (Ok(rel), Ok(data)) = (p.strip_prefix(base), std::fs::read(&p)) {
+                                            let rel_str = rel.to_string_lossy().replace('\\', "/");
+                                            zb.add_file(format!("{zip_prefix}/{rel_str}"), data);
+                                        }
+                                    }
+                                }
+                            }
+                            let shell_dir = parent.join("Shell");
+                            if shell_dir.is_dir() {
+                                add_dir_recursive(&mut zb, parent, &shell_dir, &folder);
+                            }
+                            if let Ok(entries) = std::fs::read_dir(parent) {
+                                for entry in entries.flatten() {
+                                    let p = entry.path();
+                                    if p.is_dir() {
+                                        let dir_name = entry.file_name().to_string_lossy().into_owned();
+                                        if dir_name.eq_ignore_ascii_case("en-US") || dir_name.eq_ignore_ascii_case("zh-CN") {
+                                            add_dir_recursive(&mut zb, parent, &p, &folder);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some(wp) = parsed.get("wallpaper") {
+                if let (Some(fname), Some(data_url)) = (
+                    wp.get("filename").and_then(|v| v.as_str()),
+                    wp.get("dataUrl").and_then(|v| v.as_str()),
+                ) {
+                    let b64 = data_url.split_once(',').map(|(_, b)| b).unwrap_or(data_url);
+                    if let Ok(bytes) = studio_core::web::base64_decode(b64) {
+                        let safe = studio_core::package::sanitize_name(fname, "wallpaper.png");
+                        zb.add_file(format!("{folder}/Wallpapers/{safe}"), bytes);
+                    }
+                }
+            }
+
+            if let Some(icons) = parsed.get("icons").and_then(|v| v.as_array()) {
+                for icon in icons {
+                    if let (Some(fname), Some(data_url)) = (
+                        icon.get("filename").and_then(|v| v.as_str()),
+                        icon.get("dataUrl").and_then(|v| v.as_str()),
+                    ) {
+                        let b64 = data_url.split_once(',').map(|(_, b)| b).unwrap_or(data_url);
+                        if let Ok(bytes) = studio_core::web::base64_decode(b64) {
+                            let safe = studio_core::package::sanitize_name(fname, "icon.ico");
+                            zb.add_file(format!("{folder}/Icons/{safe}"), bytes);
+                        }
+                    }
+                }
+            }
+
+            let openglass_reg = parsed.get("openglassReg").and_then(|v| v.as_str()).unwrap_or("");
+            let has_og = !openglass_reg.trim().is_empty();
+            if has_og {
+                zb.add_file("OpenGlass.reg", studio_core::package::encode_utf16le_bom_crlf(openglass_reg));
+            }
+
+            if include_installer {
+                let bat = studio_core::package::generate_install_bat(&folder, &theme_file, has_og);
+                zb.add_file("Install_Theme.bat", bat.into_bytes());
+            }
+
+            if include_readme {
+                let readme = format!(
+                    "Windows Theme Package generated by msstyles Studio\r\n\r\n1. Make sure SecureUxTheme or UltraUXThemePatcher is installed on Windows 10/11.\r\n2. Extract {theme_file} and the {folder}\\ folder directly into C:\\Windows\\Resources\\Themes\\.\r\n3. Apply the theme in Settings -> Personalization -> Themes.\r\n"
+                );
+                zb.add_file("README.txt", readme.into_bytes());
+            }
+
+            let zip_bytes = zb.finish();
+            let dl_name = format!("{folder}_ThemePack.zip");
+            respond_download(&mut stream, "application/zip", &dl_name, &zip_bytes)
         }
         other => respond(&mut stream, 404, "text/plain; charset=utf-8", format!("not found: {other}").as_bytes()),
     }
@@ -903,6 +1139,26 @@ fn json_string(text: &str, key: &str) -> Option<String> {
     let rest = &text[start..];
     let end = rest.find('"')?;
     Some(rest[..end].to_string())
+}
+
+fn respond_download(
+    stream: &mut std::net::TcpStream,
+    content_type: &str,
+    filename: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let safe_ascii: String = filename
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .collect();
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Disposition: attachment; filename=\"{safe_ascii}\"\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
 }
 
 fn respond(

@@ -1,14 +1,15 @@
-//! Read resource-only PE32 images: Windows visual styles (`.msstyles`) and
-//! `shellstyle.dll` are DLLs that contain no code, only a resource tree.
+//! Read and write resource-only PE32/PE32+ images: Windows visual styles
+//! (`.msstyles`) and `shellstyle.dll` are DLLs that contain a resource tree.
 //!
-//! Derived from `themeloom-pe` (MIT, https://github.com/maluramichael/themeloom).
-//! We keep only the reader: Vista+ write-back replaces individual resources in a
-//! copy of the original file (see `docs/方案.md` §11.3), which the original
-//! whole-file builder cannot do.
+//! Derived from `themeloom-pe` (MIT, https://github.com/maluramichael/themeloom),
+//! extended with a pure-Rust cross-platform `.rsrc` section rebuilder so theme
+//! writeback works identically on Windows, Linux, and macOS.
 
 mod read;
+mod write;
 
 pub use read::{read_image_info, read_resources, ImageInfo};
+pub use write::write_resources;
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -64,7 +65,7 @@ impl ResId {
 
     /// Order used in the resource directory: named entries first, sorted by
     /// their UTF-16 code units, then ordinals ascending.
-    fn directory_cmp(&self, other: &Self) -> Ordering {
+    pub(crate) fn directory_cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
             (ResId::Name(a), ResId::Name(b)) => a.encode_utf16().cmp(b.encode_utf16()),
             (ResId::Name(_), ResId::Id(_)) => Ordering::Less,

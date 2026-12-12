@@ -226,3 +226,22 @@ $env:LIB = "$msvc\lib\x64;$sdk\Lib\10.0.26100.0\um\x64;$sdk\Lib\10.0.26100.0\ucr
 
 - [maluramichael/themeloom](https://github.com/maluramichael/themeloom) — PE 资源读取、Scene/Region 预览命中模型、Tauri 单入口
 - [nptr/msstyleEditor](https://github.com/nptr/msstyleEditor) — Vista+ 解析语义、属性与类/部件/状态数据表、Control Demo 控件清单
+
+---
+
+## 新功能与修复记录
+
+### 1. 跨平台 PE 写回与核心 Bug 修复
+- **纯 Rust PE `.rsrc` 写回器（`crates/studio-pe/src/write.rs`）**：支持在 Linux / macOS / Windows 上原生原子写回 `IMAGE`、`STREAM` 与 `VARIANT` 资源，并自动更新 PE 校验和与安全目录表。
+- **图像与渲染修复**：修复直通 Alpha PNG 双重反预乘导致的半透明暗边、修复双线性采样暗晕与帧边界串色、修复 Win10 `DWMWindow` 假圆角边框与九宫格边距钳制、修复 `Spin`/`Combo`/`ListView` 交互状态、缓存跨帧图像解码。
+- **接口与 Tauri 补全**：完善 HTTP 请求体上限与规范 JSON 解析、统一支持 `IMAGE` 与 `STREAM`（如 `DWMWindow` 图集）读写，并补齐 Tauri 桌面壳 `fs_list`/`images`/`image`/`image_save` 命令。
+
+### 2. 网页版图像工坊与界面排版升级（`app/ui/`）
+- 重新设计三栏 IDE 工作区，拆分为 **实时预览 / 图像工坊 / 类与属性** 三种清晰工作模式，工具栏新增 **点选检查** 开关与缩放/底色切换。
+- 零依赖网页图像编辑工具全面升级：支持 **魔棒/色键抠图与边缘羽化**、**自由裁切**、**画笔/橡皮擦/吸管**、**九宫格边距可视化拖拽与多尺寸拉伸预览**、**多状态帧图切片与单帧导入/导出**、**Win10 假圆角透明蒙版生成**、**亮度/对比度/饱和度/色相/着色/不透明度调节**、**缩放与渐变填充**、**30 步撤销/重做**，一键写回主题 `IMAGE` 或 `STREAM` 图集。
+
+### 3. AI MCP Server（`crates/studio-mcp`）
+- 新增基于 stdio JSON-RPC 2.0 的 `studio-mcp` 服务，提供 12 个主题制作工具（解析检查、类/属性检索与编辑、批量主题改色、图像与图集导出/替换/批量着色、离线渲染预览），详见 [`docs/mcp.md`](docs/mcp.md)。
+
+### 4. 全新猫羽雫（Nekoha Shizuku）Win10 / Win11 主题
+- 提供可复现构建脚本 [`tools/build_nekoha_theme.py`](tools/build_nekoha_theme.py)，基于公开猫羽雫插画素材进行抠图、裁切与色彩融合，全新制作支持 **Windows 10（含 DWM 假圆角）** 与 **Windows 11** 的视觉主题包。

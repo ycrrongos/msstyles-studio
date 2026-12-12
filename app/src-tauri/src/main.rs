@@ -14,6 +14,10 @@ fn main() {
             api::ui_event,
             api::props,
             api::props_save,
+            api::fs_list,
+            api::images,
+            api::image,
+            api::image_save,
             api::samples
         ])
         .run(tauri::generate_context!())

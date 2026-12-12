@@ -1,0 +1,21 @@
+; Nekoha Shizuku (猫羽雫) Theme for Windows 10 (with Fake Rounded Corners)
+[Theme]
+DisplayName=Nekoha Shizuku (猫羽雫 · Win10 假圆角)
+
+[Control Panel\Desktop]
+Wallpaper=%ResourceDir%\Themes\NekohaShizuku\NekohaShizuku_Wallpaper.jpg
+TileWallpaper=0
+WallpaperStyle=10
+
+[VisualStyles]
+Path=%ResourceDir%\Themes\NekohaShizuku\NekohaShizuku.msstyles
+ColorStyle=NormalColor
+Size=NormalSize
+AutoColorization=0
+ColorizationColor=0XCC7CC7F8
+Transparency=1
+SystemMode=Light
+AppMode=Light
+
+[MasterThemeSelector]
+MTSM=RJSPBS
