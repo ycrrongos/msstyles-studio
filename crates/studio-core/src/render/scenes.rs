@@ -251,6 +251,15 @@ impl<'a> Ctx<'a> {
             _ => TEXT,
         }
     }
+
+    /// Remove any earlier text items occluded by an opaque popup/dropdown rect
+    /// so underlying labels never bleed through on top of menus in the HTML text layer.
+    fn occlude_texts(&mut self, rect: Rect) {
+        self.scene.texts.retain(|t| {
+            let r = t.rect;
+            r.right <= rect.left || r.left >= rect.right || r.bottom <= rect.top || r.top >= rect.bottom
+        });
+    }
 }
 
 /// Toolbar separator + drop-down button, so the demo covers parts 5, 2 and 7.
@@ -1207,6 +1216,16 @@ fn draw_combo_popup(c: &mut Ctx, ui: &UiState) {
             continue;
         };
         let rect = Rect::new(base.left, base.bottom + 2, base.right, base.bottom + 2 + 24 * 3 + 4);
+        c.occlude_texts(rect);
+        for i in 1..=3 {
+            c.scene.canvas.fill_rect_alpha(
+                Rect::new(rect.left - i + 1, rect.top + 1, rect.right + i + 1, rect.bottom + i + 2),
+                Color::rgb(0x00, 0x00, 0x00),
+                (20 - i * 5).max(4) as u8,
+            );
+        }
+        let popup_bg = sys_color(c.style, crate::render::scene::ids::WINDOW, Color::rgb(0xfa, 0xfa, 0xfa));
+        c.scene.canvas.fill_rect(rect, popup_bg);
         c.draw("Menu", "POPUPBACKGROUND", "Common", rect, None);
         c.draw("Menu", "POPUPBORDERS", "Common", rect, None);
         for (i, item) in COMBO_ITEMS.iter().enumerate() {
@@ -1831,6 +1850,16 @@ fn draw_menu_popup(c: &mut Ctx, ui: &UiState, menu: Rect) {
     let x = menu.left + 6 + open as i32 * 60 - 4;
     let height = items.len() as i32 * 24 + 8;
     let rect = Rect::new(x, menu.bottom, x + 180, menu.bottom + height);
+    c.occlude_texts(rect);
+    for i in 1..=3 {
+        c.scene.canvas.fill_rect_alpha(
+            Rect::new(rect.left - i + 1, rect.top + 1, rect.right + i + 1, rect.bottom + i + 2),
+            Color::rgb(0x00, 0x00, 0x00),
+            (20 - i * 5).max(4) as u8,
+        );
+    }
+    let popup_bg = sys_color(c.style, crate::render::scene::ids::WINDOW, Color::rgb(0xfa, 0xfa, 0xfa));
+    c.scene.canvas.fill_rect(rect, popup_bg);
     c.draw("Menu", "POPUPBACKGROUND", "Common", rect, None);
     c.draw("Menu", "POPUPBORDERS", "Common", rect, None);
     c.draw("Menu", "POPUPGUTTER", "Common", Rect::new(rect.left + 2, rect.top + 2, rect.left + 26, rect.bottom - 2), None);
@@ -1975,12 +2004,19 @@ pub fn taskbar_scene_with_cache(
 ) -> Scene {
     let w = 980;
     let h = 620;
-    let mut scene = Scene::with_cache(w, h, Color::rgb(0x1f, 0x2a, 0x38), cache);
-    scene.canvas.vertical_gradient(
-        Rect::new(0, 0, w, h),
-        Color::rgb(0x2b, 0x3b, 0x4e),
-        Color::rgb(0x18, 0x22, 0x2e),
-    );
+    let bg = if ui.transparent_bg() {
+        Color::rgba(0, 0, 0, 0)
+    } else {
+        Color::rgb(0x1f, 0x2a, 0x38)
+    };
+    let mut scene = Scene::with_cache(w, h, bg, cache);
+    if !ui.transparent_bg() {
+        scene.canvas.vertical_gradient(
+            Rect::new(0, 0, w, h),
+            Color::rgb(0x2b, 0x3b, 0x4e),
+            Color::rgb(0x18, 0x22, 0x2e),
+        );
+    }
     let mut ctx = Ctx {
         style,
         ui,
