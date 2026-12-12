@@ -212,7 +212,8 @@
       const data = await apiGet("/api/samples");
       const sel = $("#sample-select");
       sel.innerHTML = `<option value="">样本主题...</option>`;
-      for (const s of data.samples || []) {
+      const list = Array.isArray(data) ? data : (data.samples || []);
+      for (const s of list) {
         const opt = document.createElement("option");
         opt.value = s.path;
         opt.textContent = s.name;
@@ -316,6 +317,7 @@
         const data = await apiGet("/api/props", { class: className, part: part.id, stateId: st.id });
         $("#cb-props-title").textContent = `${className} · ${part.name || part.id} · ${st.name || st.id}`;
         state.cbDirty.clear();
+        renderElementPreview($("#cb-preview"), className, part.id, st.id);
         renderPropertyList($("#cb-props"), className, part.id, st.id, data.properties || [], state.cbDirty, () => {
           $("#cb-save").classList.toggle("hidden", state.cbDirty.size === 0);
         });
@@ -386,6 +388,9 @@
       state.windowActive = data.windowActive;
       $$("[data-win-active]").forEach((b) => b.classList.toggle("active", (b.dataset.winActive === "true") === data.windowActive));
     }
+    if (typeof data.windowMaximized === "boolean") {
+      state.windowMaximized = data.windowMaximized;
+    }
     if (window.StudioBridge && window.StudioBridge.onPreviewPayload) {
       window.StudioBridge.onPreviewPayload(data);
     }
@@ -415,27 +420,31 @@
     const wrap = $("#stage-wrap");
     const vp = $("#preview-viewport");
     if (!state.preview || wrap.classList.contains("hidden")) return;
-    const tbReserve = 52;
-    let scale = 1;
+    const tbH = $("#win-taskbar")?.offsetHeight || 40;
+    wrap.classList.toggle("is-maximized", Boolean(state.windowMaximized));
     if (state.windowMaximized) {
-      const wr = state.preview.windowRect || { w: state.preview.width, h: state.preview.height };
-      const availW = Math.max(200, vp.clientWidth - 16);
-      const availH = Math.max(200, vp.clientHeight - tbReserve - 8);
-      scale = Math.min(availW / wr.w, availH / wr.h);
-      state.previewScale = scale;
-      wrap.style.transform = `translate(0px, ${-tbReserve / 2}px) scale(${scale})`;
-      if (window.StudioBridge && window.StudioBridge.onZoom) window.StudioBridge.onZoom(scale);
+      // Real Windows maximize: backend rendered at exact 1:1 work-area size with zero shadow/border.
+      state.previewScale = 1;
+      wrap.style.position = "absolute";
+      wrap.style.left = "0px";
+      wrap.style.top = "0px";
+      wrap.style.transform = "none";
+      if (window.StudioBridge && window.StudioBridge.onZoom) window.StudioBridge.onZoom(1);
       return;
     }
+    wrap.style.position = "";
+    wrap.style.left = "";
+    wrap.style.top = "";
+    let scale = 1;
     if (state.zoom === "fit") {
-      const availW = Math.max(200, vp.clientWidth - 110);
-      const availH = Math.max(200, vp.clientHeight - tbReserve - 24);
+      const availW = Math.max(200, vp.clientWidth - 80);
+      const availH = Math.max(200, vp.clientHeight - tbH - 20);
       scale = Math.min(1, availW / state.preview.width, availH / state.preview.height);
     } else {
       scale = Number(state.zoom) || 1;
     }
     state.previewScale = scale;
-    wrap.style.transform = `translate(${state.dragX}px, ${state.dragY - 18}px) scale(${scale})`;
+    wrap.style.transform = `translate(${state.dragX}px, ${state.dragY - Math.round(tbH / 2)}px) scale(${scale})`;
     if (window.StudioBridge && window.StudioBridge.onZoom) window.StudioBridge.onZoom(scale);
   }
   window.addEventListener("resize", applyPreviewZoom);
@@ -549,15 +558,57 @@
   });
 
   // ---------- Right Property Inspector ----------
+  async function renderElementPreview(container, className, part, stateId) {
+    if (!container || !state.path) return;
+    container.classList.remove("hidden");
+    container.innerHTML = `<div class="ins-prev-loading">正在加载元素贴图预览...</div>`;
+    try {
+      const data = await apiGet("/api/element_preview", { class: className, part, stateId });
+      const resList = data.resources || [];
+      let html = "";
+      if (data.renderedPng) {
+        html += `<div class="ins-prev-main">
+          <div class="ins-prev-label">渲染效果 <span class="muted">${data.width}×${data.height}</span></div>
+          <div class="ins-prev-checker"><img src="${data.renderedPng}" alt="preview" /></div>
+        </div>`;
+      }
+      if (resList.length) {
+        html += `<div class="ins-prev-res-list">`;
+        for (const r of resList) {
+          const badge = r.kind === "STREAM" ? `<span class="tag-stream">ATLAS</span>` : `<span class="tag-image">IMG</span>`;
+          html += `<div class="ins-prev-res-item" data-open-kind="${r.kind}" data-open-id="${r.id}" title="点击在图像工坊中编辑 ${r.kind} #${r.id}">
+            <div class="ins-prev-thumb"><img src="${r.png}" alt="#${r.id}" /></div>
+            <div class="ins-prev-meta">${badge} <b>#${r.id}</b><div class="muted">${esc(r.propName)} · ${r.width}×${r.height}</div></div>
+          </div>`;
+        }
+        html += `</div>`;
+      }
+      if (!html) {
+        html = `<div class="ins-prev-empty">此元素无图像贴图（纯颜色 / 指标属性）</div>`;
+      }
+      container.innerHTML = html;
+      container.querySelectorAll("[data-open-id]").forEach((el) => {
+        el.addEventListener("click", () => {
+          setMode("studio");
+          loadStudioAsset(Number(el.dataset.openId), el.dataset.openKind || "IMAGE");
+        });
+      });
+    } catch (_) {
+      container.classList.add("hidden");
+    }
+  }
+
   function renderInspector() {
     const ins = state.inspect;
     const statesBox = $("#ins-states");
+    const prevBox = $("#ins-preview");
     const propsBox = $("#ins-props");
     if (!ins) {
       $("#ins-title").textContent = "属性检查器";
       $("#ins-sub").textContent = "按 E 键或开启「点选检查」点击控件";
       $("#ins-close").classList.add("hidden");
       statesBox.classList.add("hidden");
+      if (prevBox) { prevBox.classList.add("hidden"); prevBox.innerHTML = ""; }
       propsBox.innerHTML = `<div class="ins-empty"><p>将鼠标移到预览中的任意控件上，按 <code>E</code> 键，或点击工具栏的「点选检查」后直接点击控件，即可在此编辑颜色、边距、枚举与跳转编辑贴图。</p></div>`;
       updateDirtyFooter();
       return;
@@ -577,6 +628,7 @@
       statesBox.appendChild(chip);
     }
 
+    renderElementPreview(prevBox, ins.class, ins.part, ins.state);
     renderPropertyList(propsBox, ins.class, ins.part, ins.state, ins.properties || [], state.dirty, updateDirtyFooter);
     updateDirtyFooter();
   }
@@ -611,12 +663,13 @@
     const q = container.id === "ins-props" ? ($("#ins-search").value || "").trim().toLowerCase() : "";
     container.innerHTML = "";
     for (const p of props) {
-      if (q && !`${p.name} ${p.type} ${p.zh || ""}`.toLowerCase().includes(q)) continue;
+      const helpText = p.help || p.valueZh || p.zh || "";
+      if (q && !`${p.name} ${p.type} ${helpText}`.toLowerCase().includes(q)) continue;
       const key = `${className}:${part}:${stateId}:${p.nameId}`;
       const row = document.createElement("div");
       row.className = `prop-row${dirtyMap.has(key) ? " dirty" : ""}`;
       row.innerHTML = `<div class="prop-top"><span class="prop-name">${esc(p.name)}</span><span class="prop-src">${esc(p.source || p.type)}</span></div>` +
-        (p.zh ? `<div class="prop-help">${esc(p.zh)}</div>` : "");
+        (helpText ? `<div class="prop-help">${esc(helpText)}</div>` : "");
 
       const editor = document.createElement("div");
       editor.className = "prop-editor";
@@ -627,7 +680,8 @@
         onDirtyChange();
       };
 
-      const curVal = dirtyMap.has(key) ? dirtyMap.get(key).value : p.value;
+      const rawVal = p.raw !== undefined && p.raw !== null ? p.raw : p.value;
+      const curVal = dirtyMap.has(key) ? dirtyMap.get(key).value : rawVal;
 
       if (p.type === "color") {
         const hex = String(curVal || "#000000").slice(0, 7);
@@ -657,7 +711,7 @@
           for (const opt of p.options) {
             const o = document.createElement("option");
             o.value = opt.value;
-            o.textContent = opt.label;
+            o.textContent = opt.label || opt.name || String(opt.value);
             if (Number(curVal) === Number(opt.value)) o.selected = true;
             sel.appendChild(o);
           }
@@ -2151,8 +2205,8 @@
     btn.addEventListener("click", () => {
       const id = Number(btn.dataset.jumpImg);
       if (!state.path) { toast("请先打开一个 .msstyles 主题", "error"); return; }
-      switchMode("studio");
-      if (typeof openImageInStudio === "function") openImageInStudio(id, "IMAGE");
+      setMode("studio");
+      loadStudioAsset(id, "IMAGE");
     });
   });
 
@@ -2162,8 +2216,10 @@
   window.StudioBridge = {
     state,
     apiGet,
+    apiPost,
     sendUi,
     applyPreviewZoom,
+    renderTextLayer,
     toast,
     setMode,
     canvasCoords,
@@ -2178,21 +2234,28 @@
   // ---------- Init ----------
   loadFs("");
   loadSamples();
-  // Auto-load already-opened session if started with `studio serve <file>`
-  apiGet("/api/preview")
-    .then((prev) => {
+  // Auto-load already-opened session (including default Win10 theme on `studio serve`)
+  Promise.all([apiGet("/api/summary"), apiGet("/api/preview"), apiGet("/api/images")])
+    .then(([summary, prev, imgs]) => {
+      const clean = summary.path || "(loaded)";
+      const fileName = clean.split(/[\\/]/).pop() || clean;
+      state.path = clean;
+      state.summary = summary;
+      $("#path-input").value = clean;
+      $("#theme-name").textContent = fileName;
+      $("#theme-pill").classList.remove("empty");
+      $("#theme-meta").textContent = `${summary.platform || ""} · ${(summary.classes || []).length} 类`;
+      $("#class-count").textContent = String((summary.classes || []).length);
       $("#empty-state").classList.add("hidden");
       $("#stage-wrap").classList.remove("hidden");
-      $("#theme-name").textContent = "已载入主题";
-      $("#theme-pill").classList.remove("empty");
-      state.path = "(loaded)";
-      applyPreviewPayload(prev, true);
-      return apiGet("/api/images");
-    })
-    .then((imgs) => {
+      renderClassList();
       state.images = imgs.images || [];
       $("#asset-count").textContent = String(state.images.length);
       renderAssetList();
+      applyPreviewPayload(prev, true);
+      if (window.StudioBridge && window.StudioBridge.onThemeOpen) {
+        window.StudioBridge.onThemeOpen(clean, fileName, summary);
+      }
     })
     .catch(() => {});
 })();
