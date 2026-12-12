@@ -34,21 +34,48 @@ struct Ctx<'a> {
     combo_rects: HashMap<String, Rect>,
 }
 
+fn window_canvas_layout(ui: &UiState, default_w: i32, default_h: i32) -> (i32, i32, Rect) {
+    let (raw_w, raw_h) = ui.window_size().unwrap_or((default_w, default_h));
+    let win_w = raw_w.clamp(420, 2400);
+    let win_h = raw_h.clamp(300, 1600);
+    if ui.window_maximized() {
+        (win_w, win_h, Rect::new(0, 0, win_w, win_h))
+    } else {
+        // Authentic Windows 10 DWM shadow bleed area around the window frame
+        // (covers TOPSHADOW up to 36px, LEFTSHADOW/RIGHTSHADOW up to 44px,
+        // and BOTTOMSHADOW up to 78px so shadow-encoded rounded corners never clip).
+        let (pad_l, pad_t, pad_r, pad_b) = (44, 36, 44, 78);
+        let cw = win_w + pad_l + pad_r;
+        let ch = win_h + pad_t + pad_b;
+        (cw, ch, Rect::new(pad_l, pad_t, pad_l + win_w, pad_t + win_h))
+    }
+}
+
 impl<'a> Ctx<'a> {
     fn new_with_cache(
         style: &'a VisualStyle,
         ui: &'a UiState,
         cache: crate::render::scene::ImageCache,
     ) -> Ctx<'a> {
+        Self::new_sized_with_cache(style, ui, cache, CANVAS_W, CANVAS_H)
+    }
+
+    fn new_sized_with_cache(
+        style: &'a VisualStyle,
+        ui: &'a UiState,
+        cache: crate::render::scene::ImageCache,
+        w: i32,
+        h: i32,
+    ) -> Ctx<'a> {
         let bg = if ui.transparent_bg() {
             Color::rgba(0, 0, 0, 0)
         } else {
             Color::rgb(0x1b, 0x1e, 0x21)
         };
-        let mut scene = Scene::with_cache(CANVAS_W, CANVAS_H, bg, cache);
+        let mut scene = Scene::with_cache(w, h, bg, cache);
         if !ui.transparent_bg() {
             scene.canvas.vertical_gradient(
-                Rect::new(0, 0, CANVAS_W, CANVAS_H),
+                Rect::new(0, 0, w, h),
                 Color::rgb(0x33, 0x38, 0x3d),
                 Color::rgb(0x16, 0x18, 0x1b),
             );
@@ -466,12 +493,13 @@ fn modern_chrome(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
 
 fn modern_chrome_rounded(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
     let metrics = crate::render::frame::metrics(c.style, ui.modern_preset());
-    let radius = metrics.radius.max(0);
+    let maximized = ui.window_maximized();
+    let radius = if maximized { 0 } else { metrics.radius.max(0) };
     let caption_h = metrics.caption_height.max(24);
-    let border_w = metrics.border.clamp(1, 6);
+    let border_w = if maximized { 0 } else { metrics.border.clamp(1, 6) };
     let border = Color::rgb(0xc4, 0xc8, 0xcc);
-    
-    if metrics.shadow {
+
+    if metrics.shadow && !maximized {
         c.scene.canvas.fill_round_rect(
             Rect::new(win.left - 5, win.top - 3, win.right + 5, win.bottom + 9),
             radius + 5,
@@ -513,9 +541,11 @@ fn modern_chrome_rounded(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> R
         Align::Left,
     );
 
+    let max_glyph = if maximized { 27 } else { 19 };
+    let max_label = if maximized { "DWMWindow.BUTTONRESTOREGLYPH96" } else { "DWMWindow.BUTTONMAXGLYPH96" };
     let glyphs = [
         ("cap_min", 23, "DWMWindow.BUTTONMINGLYPH96"),
-        ("cap_max", 19, "DWMWindow.BUTTONMAXGLYPH96"),
+        ("cap_max", max_glyph, max_label),
         ("cap_close", 11, "DWMWindow.BUTTONCLOSEGLYPH96"),
     ];
     let button_w = metrics.button_w;
@@ -555,172 +585,148 @@ fn modern_chrome_rounded(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> R
 }
 fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rect {
     let active = ui.window_active();
+    let maximized = ui.window_maximized();
     let frame_state = if active { 1 } else { 2 };
     let metrics = crate::render::frame::metrics(c.style, ui.modern_preset());
-    let radius = metrics.radius.max(0);
     let caption_h = metrics.caption_height.max(24);
-    
-    let frame_top = atlas_size(c.style, 46).map(|(_, h)| h).unwrap_or(0);
-    let frame_bottom_raw = atlas_size(c.style, 1).map(|(_, h)| h).unwrap_or(0);
-    let frame_left_raw = atlas_size(c.style, 31).map(|(w, _)| w).unwrap_or(0);
-    let frame_right_raw = atlas_size(c.style, 33).map(|(w, _)| w).unwrap_or(0);
 
-    // Many Win10 themes (e.g. borderless / shadow-rounded themes like eXPerience)
-    // leave LEFTFRAME / RIGHTFRAME / BOTTOMFRAME completely transparent (alpha=0)
-    // and draw fake rounded corners inside TOPSHADOW (47) and BOTTOMSHADOW (2).
-    let left_visible = frame_left_raw > 0 && c.scene.atlas_slice_max_alpha(c.style, "DWMWindow", 31, 1).unwrap_or(0) > 8;
-    let right_visible = frame_right_raw > 0 && c.scene.atlas_slice_max_alpha(c.style, "DWMWindow", 33, 1).unwrap_or(0) > 8;
-    let bottom_visible = frame_bottom_raw > 0 && c.scene.atlas_slice_max_alpha(c.style, "DWMWindow", 1, 1).unwrap_or(0) > 8;
+    // Authentic Windows 10 uDWM.dll framing:
+    // - TOPFRAME (46) spans the titlebar [win.left..win.right, win.top..win.top + caption_h].
+    // - LEFTFRAME (31), RIGHTFRAME (33), BOTTOMFRAME (1) render a 1px border on normal windows
+    //   (and are omitted when maximized). If a theme leaves them transparent (alpha=0),
+    //   painting them is a natural no-op just like in real Win10 DWM.
+    // - TOPSHADOW (47), BOTTOMSHADOW (2), LEFTSHADOW (32), RIGHTSHADOW (34) render strictly
+    //   outside `win` at their exact atlas dimensions and SIZINGMARGINS (omitted when maximized).
+    //   This naturally reproduces both stock Win10 shadows and third-party themes that draw
+    //   rounded corners inside TOPSHADOW/BOTTOMSHADOW without any special-case hacks.
+    let left_visible = !maximized
+        && c.scene.atlas_slice_max_alpha(c.style, "DWMWindow", 31, frame_state).unwrap_or(0) > 8;
+    let right_visible = !maximized
+        && c.scene.atlas_slice_max_alpha(c.style, "DWMWindow", 33, frame_state).unwrap_or(0) > 8;
+    let bottom_visible = !maximized
+        && c.scene.atlas_slice_max_alpha(c.style, "DWMWindow", 1, frame_state).unwrap_or(0) > 8;
 
-    let side_left = if left_visible { frame_left_raw } else { 0 };
-    let side_right = if right_visible { frame_right_raw } else { 0 };
-    let side_bottom = if bottom_visible { frame_bottom_raw } else { 0 };
+    let border_l = if left_visible { 1 } else { 0 };
+    let border_r = if right_visible { 1 } else { 0 };
+    let border_b = if bottom_visible { 1 } else { 0 };
 
-    // Real DWM shadow parts (47=TOPSHADOW, 2=BOTTOMSHADOW, 32=LEFTSHADOW, 34=RIGHTSHADOW).
-    let top_sh_sz = atlas_size(c.style, 47);
-    let bot_sh_sz = atlas_size(c.style, 2);
-    let left_sh_sz = atlas_size(c.style, 32);
-    let right_sh_sz = atlas_size(c.style, 34);
-    let top_sh_opaque = c.scene.atlas_slice_max_alpha(c.style, "DWMWindow", 47, 1).unwrap_or(0) >= 200;
-    let top_sh_margins = match c.style.effective_prop_map("DWMWindow", 47, 1).get(&crate::render::scene::ids::SIZINGMARGINS).map(|p| &p.value) {
-        Some(PropValue::Margins(m)) => *m,
-        _ => Margins::new(38, 38, 0, 0),
-    };
-    let bot_sh_margins = match c.style.effective_prop_map("DWMWindow", 2, 1).get(&crate::render::scene::ids::SIZINGMARGINS).map(|p| &p.value) {
-        Some(PropValue::Margins(m)) => *m,
-        _ => Margins::new(38, 38, 0, 0),
-    };
-    let left_sh_margins = match c.style.effective_prop_map("DWMWindow", 32, 1).get(&crate::render::scene::ids::SIZINGMARGINS).map(|p| &p.value) {
-        Some(PropValue::Margins(m)) => *m,
-        _ => Margins::new(0, 0, 13, 13),
-    };
-    let right_sh_margins = match c.style.effective_prop_map("DWMWindow", 34, 1).get(&crate::render::scene::ids::SIZINGMARGINS).map(|p| &p.value) {
-        Some(PropValue::Margins(m)) => *m,
-        _ => Margins::new(0, 0, 13, 13),
+    let part_sizing_margins = |part_id: i32, fallback: Margins| -> Margins {
+        match c
+            .style
+            .effective_prop_map("DWMWindow", part_id, frame_state)
+            .get(&crate::render::scene::ids::SIZINGMARGINS)
+            .map(|p| &p.value)
+        {
+            Some(PropValue::Margins(m)) => *m,
+            _ => fallback,
+        }
     };
 
-    // If TOPSHADOW carries an opaque fake-rounded cap (SIZINGMARGINS.bottom > 0),
-    // shift win_top slightly down by the cap height so the combined titlebar stays
-    // at native caption_h and fits inside the viewport with its rounded top corners.
-    let top_cap_h = if top_sh_opaque { top_sh_margins.bottom.clamp(0, 10) } else { 0 };
-    let bot_cap_h = if c.scene.atlas_slice_max_alpha(c.style, "DWMWindow", 2, 1).unwrap_or(0) >= 200 {
-        bot_sh_margins.top.clamp(0, 10)
-    } else {
-        0
-    };
-    let eff_top = win.top + top_cap_h;
-    let eff_bottom = win.bottom - bot_cap_h;
+    if metrics.shadow && !maximized {
+        let top_sh_sz = atlas_size(c.style, 47);
+        let bot_sh_sz = atlas_size(c.style, 2);
+        let left_sh_sz = atlas_size(c.style, 32);
+        let right_sh_sz = atlas_size(c.style, 34);
 
-    if metrics.shadow {
         let shadow_l = left_sh_sz.map(|(w, _)| (w - 1).max(0)).unwrap_or(26);
         let shadow_r = right_sh_sz.map(|(w, _)| (w - 1).max(0)).unwrap_or(26);
+
         let mut drew_real_shadow = false;
         if let Some((_, sh_h)) = top_sh_sz {
+            let m = part_sizing_margins(47, Margins::new(38, 38, 0, 0));
             drew_real_shadow |= c.paint_atlas_state(
                 47,
                 frame_state,
-                Rect::new(win.left - shadow_l, eff_top - sh_h, win.right + shadow_r, eff_top),
-                top_sh_margins,
+                Rect::new(win.left - shadow_l, win.top - sh_h, win.right + shadow_r, win.top),
+                m,
             );
         }
         if let Some((_, sh_h)) = bot_sh_sz {
+            let m = part_sizing_margins(2, Margins::new(38, 38, 0, 0));
             drew_real_shadow |= c.paint_atlas_state(
                 2,
                 frame_state,
-                Rect::new(win.left - shadow_l, eff_bottom, win.right + shadow_r, eff_bottom + sh_h),
-                bot_sh_margins,
+                Rect::new(win.left - shadow_l, win.bottom, win.right + shadow_r, win.bottom + sh_h),
+                m,
             );
         }
         if let Some((sh_w, _)) = left_sh_sz {
+            let m = part_sizing_margins(32, Margins::new(0, 0, 13, 13));
             drew_real_shadow |= c.paint_atlas_state(
                 32,
                 frame_state,
-                Rect::new(win.left - (sh_w - 1), eff_top, win.left + 1, eff_bottom),
-                left_sh_margins,
+                Rect::new(win.left - (sh_w - 1), win.top, win.left + 1, win.bottom),
+                m,
             );
         }
         if let Some((sh_w, _)) = right_sh_sz {
+            let m = part_sizing_margins(34, Margins::new(0, 0, 13, 13));
             drew_real_shadow |= c.paint_atlas_state(
                 34,
                 frame_state,
-                Rect::new(win.right - 1, eff_top, win.right + (sh_w - 1), eff_bottom),
-                right_sh_margins,
+                Rect::new(win.right - 1, win.top, win.right + (sh_w - 1), win.bottom),
+                m,
             );
         }
         if !drew_real_shadow {
             c.scene.canvas.fill_round_rect(
                 Rect::new(win.left - 5, win.top - 3, win.right + 5, win.bottom + 9),
-                radius + 5,
+                5,
                 Color::rgba(0x00, 0x00, 0x00, 36),
             );
         }
     }
 
-    let top_h = (caption_h - top_cap_h).max(24).max(frame_top);
-    let caption_bottom = eff_top + top_h;
-    let body = Rect::new(win.left + side_left, caption_bottom, win.right - side_right, eff_bottom - side_bottom);
-    let client = body;
-
-    let atlas_h_margins = |part_id: i32, fallback_x: i32| -> Margins {
-        let max_side = atlas_size(c.style, part_id)
-            .map(|(w, _)| ((w - 2) / 2).max(1))
-            .unwrap_or(fallback_x);
-        match c
-            .style
-            .effective_prop_map("DWMWindow", part_id, 1)
-            .get(&crate::render::scene::ids::SIZINGMARGINS)
-            .map(|p| &p.value)
-        {
-            Some(PropValue::Margins(m)) if m.left > 0 || m.right > 0 => {
-                Margins::new(m.left.min(max_side), m.right.min(max_side), 0, 0)
-            }
-            _ => Margins::new(fallback_x.min(max_side), fallback_x.min(max_side), 0, 0),
-        }
-    };
+    let caption_bottom = win.top + caption_h;
+    let client = Rect::new(
+        win.left + border_l,
+        caption_bottom,
+        win.right - border_r,
+        win.bottom - border_b,
+    );
 
     c.scene.window_rect = Some(win);
     c.scene.caption_rect = Some(Rect::new(win.left, win.top, win.right, caption_bottom));
 
-    if frame_top > 0 {
-        let mut m = atlas_h_margins(46, frame_top.clamp(2, 16));
-        m.top = (frame_top / 2).clamp(2, 12);
-        m.bottom = 1;
-        c.paint_atlas_state(
-            46,
-            frame_state,
-            Rect::new(win.left, eff_top, win.right, caption_bottom),
-            m,
-        );
-    }
+    // Paint TOPFRAME (46) across the titlebar using its authentic SIZINGMARGINS.
+    let top_m = part_sizing_margins(46, Margins::new(2, 2, 1, 1));
+    c.paint_atlas_state(
+        46,
+        frame_state,
+        Rect::new(win.left, win.top, win.right, caption_bottom),
+        top_m,
+    );
+
+    // Paint 1px Win10 side & bottom frames when visible (and not maximized).
     if bottom_visible {
-        let mut m = atlas_h_margins(1, frame_bottom_raw.clamp(2, 16));
-        m.top = 1;
-        m.bottom = (frame_bottom_raw / 2).clamp(2, 8);
+        let m = part_sizing_margins(1, Margins::new(1, 1, 0, 1));
         c.paint_atlas_state(
             1,
             frame_state,
-            Rect::new(win.left, eff_bottom - frame_bottom_raw, win.right, eff_bottom),
+            Rect::new(win.left, win.bottom - border_b, win.right, win.bottom),
             m,
         );
     }
     if left_visible {
+        let m = part_sizing_margins(31, Margins::new(1, 0, 0, 0));
         c.paint_atlas_state(
             31,
             frame_state,
-            Rect::new(win.left, caption_bottom, win.left + frame_left_raw, eff_bottom - side_bottom),
-            Margins::new(0, 0, 1, 1),
+            Rect::new(win.left, caption_bottom, win.left + border_l, win.bottom - border_b),
+            m,
         );
     }
     if right_visible {
+        let m = part_sizing_margins(33, Margins::new(0, 1, 1, 1));
         c.paint_atlas_state(
             33,
             frame_state,
-            Rect::new(win.right - frame_right_raw, caption_bottom, win.right, eff_bottom - side_bottom),
-            Margins::new(0, 0, 1, 1),
+            Rect::new(win.right - border_r, caption_bottom, win.right, win.bottom - border_b),
+            m,
         );
     }
 
-    // Title text colour comes from DWMWindow.TOPFRAME(ACTIVE/INACTIVE).
+    // Title text colour from DWMWindow.TOPFRAME(ACTIVE/INACTIVE).
     let text_color = match c
         .style
         .effective_prop_map("DWMWindow", 46, frame_state)
@@ -730,14 +736,21 @@ fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rec
         Some(PropValue::Color(color)) => *color,
         _ => if active { Color::rgb(0x1a, 0x1a, 0x1a) } else { Color::rgb(0x7a, 0x7a, 0x7a) },
     };
-    let visual_cap_h = caption_bottom - win.top;
-    let title_top = win.top + (visual_cap_h - 20) / 2;
-    let icon_y = win.top + (visual_cap_h - 14) / 2;
-    let icon_r = Rect::new(body.left + 8, icon_y, body.left + 22, icon_y + 14);
+    let title_top = win.top + (caption_h - 20) / 2;
+    let icon_y = win.top + (caption_h - 14) / 2;
+    let icon_r = Rect::new(win.left + border_l + 8, icon_y, win.left + border_l + 22, icon_y + 14);
     c.scene.canvas.fill_round_rect(icon_r, 2, Color::rgba(0x4a, 0x55, 0x68, 210));
-    c.scene.canvas.fill_rect(Rect::new(icon_r.left + 2, icon_r.top + 4, icon_r.right - 2, icon_r.bottom - 2), Color::rgba(0xff, 0xff, 0xff, 220));
+    c.scene.canvas.fill_rect(
+        Rect::new(icon_r.left + 2, icon_r.top + 4, icon_r.right - 2, icon_r.bottom - 2),
+        Color::rgba(0xff, 0xff, 0xff, 220),
+    );
     c.text(
-        Rect::new(body.left + 28, title_top, body.right - metrics.button_w * 3 - 40, title_top + 20),
+        Rect::new(
+            win.left + border_l + 28,
+            title_top,
+            win.right - border_r - metrics.button_w * 3 - 24,
+            title_top + 20,
+        ),
         title,
         text_color,
         13,
@@ -745,34 +758,31 @@ fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rec
         Align::Left,
     );
 
-    // Windows DWM caption buttons:
-    //   Minimize -> Part 5 (BUTTONACTIVECAPTIONEND) + Part 23 (BUTTONMINGLYPH96)
-    //   Maximize -> Part 3 (BUTTONACTIVECAPTION)    + Part 19 (BUTTONMAXGLYPH96)
-    //   Close    -> Part 7 (BUTTONACTIVECLOSE)      + Part 11 (BUTTONCLOSEGLYPH96)
-    // The logical button box spans the full titlebar height (`win.top..caption_bottom`),
-    // while the atlas background rect expands outward by `CONTENTMARGINS` (which may
-    // be negative on top, e.g. eXPerience's top=-3/bottom=+3, to align the button
-    // background vertically with the TRUESIZE-centered glyph).
+    // Windows 10 DWM caption buttons (Minimize / Maximize or Restore / Close).
+    let max_glyph = if maximized { 27 } else { 19 };
+    let max_label = if maximized {
+        "DWMWindow.BUTTONRESTOREGLYPH96"
+    } else {
+        "DWMWindow.BUTTONMAXGLYPH96"
+    };
     let glyphs = if active {
         [
             ("cap_min", 5, 23, "DWMWindow.BUTTONMINGLYPH96"),
-            ("cap_max", 3, 19, "DWMWindow.BUTTONMAXGLYPH96"),
+            ("cap_max", 3, max_glyph, max_label),
             ("cap_close", 7, 11, "DWMWindow.BUTTONCLOSEGLYPH96"),
         ]
     } else {
         [
             ("cap_min", 6, 23, "DWMWindow.BUTTONMINGLYPH96"),
-            ("cap_max", 4, 19, "DWMWindow.BUTTONMAXGLYPH96"),
+            ("cap_max", 4, max_glyph, max_label),
             ("cap_close", 8, 11, "DWMWindow.BUTTONCLOSEGLYPH96"),
         ]
     };
     let button_w = metrics.button_w;
-    let button_h = visual_cap_h;
-    let gap = 0;
+    let button_h = caption_h;
     let button_top = win.top;
-    let btn_right_inset = side_right;
     for (i, (id, btn_part, glyph_part, label)) in glyphs.iter().enumerate() {
-        let right = win.right - btn_right_inset - (2 - i as i32) * (button_w + gap);
+        let right = win.right - border_r - (2 - i as i32) * button_w;
         let rect = Rect::new(right - button_w, button_top, right, button_top + button_h);
         let glyph_inactive = match c
             .style
@@ -784,7 +794,15 @@ fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rec
             Some(PropValue::Int(n)) if *n >= 4 => 4,
             _ => 1,
         };
-        let state = if ui.is_pressed(id) { 3 } else if ui.is_hover(id) { 2 } else if active { 1 } else { glyph_inactive };
+        let state = if ui.is_pressed(id) {
+            3
+        } else if ui.is_hover(id) {
+            2
+        } else if active {
+            1
+        } else {
+            glyph_inactive
+        };
         let btn_props = c.style.effective_prop_map("DWMWindow", *btn_part, state);
         let btn_margins = match btn_props
             .get(&crate::render::scene::ids::SIZINGMARGINS)
@@ -815,14 +833,14 @@ fn modern_chrome_atlas(c: &mut Ctx, win: Rect, title: &str, ui: &UiState) -> Rec
             } else {
                 Color::rgb(0xe8, 0xe8, 0xe8)
             };
-            c.scene.canvas.fill_round_rect(rect, 4, bg);
+            c.scene.canvas.fill_rect(rect, bg);
         }
         let widget = c.widget(id, Action::Press, label);
         c.draw_state("DWMWindow", *glyph_part, state, rect, widget);
     }
 
-    // Fill client background after caption buttons so any positive bottom
-    // CONTENTMARGINS outset on hover cannot bleed into the client area.
+    // Fill client area cleanly after caption buttons so positive bottom CONTENTMARGINS
+    // cannot bleed into the client surface.
     let client_bg = sys_color(c.style, crate::render::scene::ids::BTNFACE, Color::rgb(0xf0, 0xf0, 0xf0));
     c.scene.canvas.fill_rect(client, client_bg);
 
@@ -851,8 +869,8 @@ pub fn controls_scene_with_cache(
     ui: &UiState,
     cache: crate::render::scene::ImageCache,
 ) -> Scene {
-    let mut c = Ctx::new_with_cache(style, ui, cache);
-    let win = Rect::new(30, 20, 950, 780);
+    let (cw, ch, win) = window_canvas_layout(ui, 920, 740);
+    let mut c = Ctx::new_sized_with_cache(style, ui, cache, cw, ch);
     let client = window_chrome(&mut c, win, "控件预览 — 对照 Windows 控件行为", ui);
 
     // Menu bar.
@@ -1908,8 +1926,8 @@ pub fn window_scene_with_cache(
     ui: &UiState,
     cache: crate::render::scene::ImageCache,
 ) -> Scene {
-    let mut c = Ctx::new_with_cache(style, ui, cache);
-    let win = Rect::new(60, 48, 860, 588);
+    let (cw, ch, win) = window_canvas_layout(ui, 760, 520);
+    let mut c = Ctx::new_sized_with_cache(style, ui, cache, cw, ch);
     let client = window_chrome(&mut c, win, "预览窗口 — 主题元素", ui);
 
     let menu = Rect::new(client.left, client.top, client.right, client.top + 26);
@@ -2381,8 +2399,8 @@ pub fn explorer_scene_with_cache(
     ui: &UiState,
     cache: crate::render::scene::ImageCache,
 ) -> Scene {
-    let mut ctx = Ctx::new_with_cache(style, ui, cache);
-    let win = Rect::new(36, 26, CANVAS_W - 36, CANVAS_H - 36);
+    let (cw, ch, win) = window_canvas_layout(ui, 880, 620);
+    let mut ctx = Ctx::new_sized_with_cache(style, ui, cache, cw, ch);
     let client = window_chrome(&mut ctx, win, "Windows — File Explorer", ui);
 
     let push_txt = |scene: &mut Scene, rect: Rect, text: &str, color: Color, size: i32, bold: bool, align: Align, class: &str, part: i32, state: i32| {
