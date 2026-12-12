@@ -25,6 +25,8 @@
         <button class="mode-tab active" data-mode="preview" title="交互式实时预览与点选检查 (1)">实时预览</button>
         <button class="mode-tab" data-mode="studio" title="网页版图像编辑工坊：抠图、裁切、调色、九宫格、帧图与假圆角 (2)">图像工坊</button>
         <button class="mode-tab" data-mode="classes" title="浏览与检索主题全部类与部件属性 (3)">类与属性</button>
+        <button class="mode-tab" data-mode="shell" title="制作兼容 Win7 / StartIsBack++ / StartAllBack 的开始菜单、任务栏与 Start Orb (4)">开始 / 任务栏</button>
+        <button class="mode-tab" data-mode="theme" title="图形化制作 Windows .theme 文件并打包完整可安装主题包 (5)">主题与打包</button>
       </nav>
 
       <div class="topbar-right">
@@ -89,6 +91,8 @@
               <span class="lbl">场景</span>
               <button class="seg active" data-scene="controls">控件总览</button>
               <button class="seg" data-scene="window">独立窗口</button>
+              <button class="seg" data-scene="explorer">文件资源管理器</button>
+              <button class="seg" data-scene="taskbar">开始菜单与任务栏</button>
             </div>
             <div class="tool-group">
               <span class="lbl">边框</span>
@@ -105,10 +109,34 @@
               </select>
             </div>
             <div class="tool-group">
+              <span class="lbl">状态</span>
+              <button class="seg active" data-win-active="true" title="切换窗口为激活（前台）状态">激活</button>
+              <button class="seg" data-win-active="false" title="切换窗口为非激活（后台）状态">非激活</button>
+            </div>
+            <div class="tool-group">
+              <button id="btn-openglass-toggle" class="btn sm toggle" title="按 OpenGlass 渲染逻辑开启实时 Aero 玻璃效果预览">✨ OpenGlass</button>
+              <button id="btn-openglass-panel" class="btn ghost sm" title="打开 OpenGlass 配置工具（含官方全部选项 + 仅注册表隐藏功能 + 导出）">玻璃设置</button>
+            </div>
+            <div class="tool-group">
               <button id="btn-pick-mode" class="btn sm toggle" title="开启后左键点击控件直接打开右侧属性检查器；关闭时可正常点击交互（也可按 E 键检查）">点选检查</button>
+              <button id="btn-center-win" class="btn ghost sm" title="将拖动后的窗口重新居中">居中</button>
               <button id="btn-reset-ui" class="btn ghost sm" title="重置预览交互状态">重置</button>
             </div>
             <div class="tool-group right">
+              <label class="btn ghost xs" title="上传自定义桌面壁纸（同步到 .theme 制作器）">
+                壁纸
+                <input id="desktop-wp-upload" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden />
+              </label>
+              <select id="stage-bg" class="select xs" title="桌面壁纸/背景样式">
+                <option value="wp-bokeh" selected>桌面：柔光散景</option>
+                <option value="wp-win10">桌面：Win10 经典蓝</option>
+                <option value="wp-aero">桌面：Aero 极光</option>
+                <option value="wp-dark">桌面：暗夜渐变</option>
+                <option value="wp-custom">桌面：自定义壁纸</option>
+                <option value="dark">纯色深灰</option>
+                <option value="light">纯色浅灰</option>
+                <option value="checker">透明棋盘</option>
+              </select>
               <select id="zoom-select" class="select xs" title="缩放比例">
                 <option value="fit">适应窗口</option>
                 <option value="1">100%</option>
@@ -116,25 +144,86 @@
                 <option value="1.5">150%</option>
                 <option value="2">200%</option>
               </select>
-              <select id="stage-bg" class="select xs" title="背景样式">
-                <option value="dark">深色背景</option>
-                <option value="light">浅色背景</option>
-                <option value="checker">透明棋盘</option>
-              </select>
             </div>
           </div>
 
-          <div id="preview-viewport" class="preview-viewport bg-dark">
-            <div id="empty-state" class="empty-state">
-              <div class="empty-icon">🎨</div>
-              <h2>欢迎使用 msstyles Studio</h2>
-              <p>从左侧文件浏览器打开任意 <code>.msstyles</code> 主题文件，即可实时交互预览、点选改色、使用网页图像工坊抠图/裁切/制作 Win10 假圆角。</p>
+          <div class="preview-split">
+            <div id="preview-viewport" class="preview-viewport bg-wp-bokeh">
+              <div id="desktop-bg" class="desktop-bg"></div>
+              <div id="desktop-icons" class="desktop-icons" title="桌面经典图标（可在「主题与打包」中替换自定义图标；点击空白桌面可切换非激活状态）"></div>
+              <div id="empty-state" class="empty-state">
+                <div class="empty-icon">🎨</div>
+                <h2>欢迎使用 msstyles Studio</h2>
+                <p>从左侧文件浏览器打开任意 <code>.msstyles</code> 主题文件，即可在真实桌面壁纸与图标上拖动窗口、切换激活/非激活、开启 OpenGlass 实时玻璃预览，并制作 .theme 与打包完整主题包。</p>
+              </div>
+              <div id="stage-wrap" class="stage-wrap hidden">
+                <div id="openglass-layer" class="openglass-layer hidden">
+                  <div class="og-blur"></div>
+                  <div class="og-tint"></div>
+                  <div class="og-afterglow"></div>
+                  <div class="og-reflection"></div>
+                  <div class="og-material"></div>
+                  <div class="og-rim"></div>
+                  <div class="og-caption-glow"></div>
+                </div>
+                <canvas id="preview-canvas"></canvas>
+                <div id="text-layer" class="text-layer"></div>
+                <div id="hover-box" class="hover-box hidden"></div>
+              </div>
             </div>
-            <div id="stage-wrap" class="stage-wrap hidden">
-              <canvas id="preview-canvas"></canvas>
-              <div id="text-layer" class="text-layer"></div>
-              <div id="hover-box" class="hover-box hidden"></div>
-            </div>
+
+            <!-- OpenGlass Official-Style Configuration Drawer (+ Hidden Registry-Only Settings) -->
+            <aside id="openglass-drawer" class="openglass-drawer hidden">
+              <div class="og-head">
+                <div>
+                  <div class="og-title">OpenGlass 配置工具 <span id="og-scope-badge" class="badge">HKLM</span></div>
+                  <div class="muted" style="font-size:11px">兼容 OpenGlass v3.1.0 官方界面 + 仅注册表高级项</div>
+                </div>
+                <button id="og-close" class="btn ghost xs" title="关闭面板">✕</button>
+              </div>
+
+              <div class="og-top-controls">
+                <label class="og-switch-row">
+                  <input id="og-enabled" type="checkbox" />
+                  <span>开启实时 OpenGlass 玻璃预览</span>
+                </label>
+                <div class="row-inline" style="margin-top:6px">
+                  <select id="og-scope" class="select xs" title="注册表导出作用域">
+                    <option value="hklm">共享默认 (HKLM)</option>
+                    <option value="hkcu">当前用户 (HKCU)</option>
+                  </select>
+                  <select id="og-preset" class="select xs" title="快速玻璃预设">
+                    <option value="">应用预设...</option>
+                    <option value="win7">Windows 7 Aero</option>
+                    <option value="vista">Windows Vista 经典</option>
+                    <option value="crystal">冰透微光</option>
+                    <option value="dark">暗夜磨砂</option>
+                    <option value="default">恢复官方默认</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="og-tabs">
+                <button class="og-tab active" data-og-tab="colors">玻璃颜色</button>
+                <button class="og-tab" data-og-tab="appearance">外观玻璃</button>
+                <button class="og-tab" data-og-tab="theme">主题标题</button>
+                <button class="og-tab" data-og-tab="system">系统</button>
+                <button class="og-tab og-tab-reg" data-og-tab="registry">注册表隐藏</button>
+              </div>
+
+              <div class="og-body list-scroll" id="og-body">
+                <!-- Populated by extensions.js -->
+              </div>
+
+              <div class="og-footer">
+                <button id="og-export-reg" class="btn primary xs" title="导出标准 Windows 注册表文件 (.reg)">导出 .reg</button>
+                <button id="og-export-json" class="btn xs" title="导出 JSON 预设">导出预设</button>
+                <label class="btn ghost xs" title="导入 JSON 预设">
+                  导入
+                  <input id="og-import-json" type="file" accept="application/json,.json" hidden />
+                </label>
+              </div>
+            </aside>
           </div>
 
           <div class="stage-statusbar">
@@ -305,6 +394,198 @@
             </div>
           </div>
         </section>
+
+        <!-- MODE 4: Start Menu & Taskbar Studio (Win7 / StartIsBack++ / StartAllBack) -->
+        <section id="view-shell" class="stage-view">
+          <div class="stage-toolbar studio-bar">
+            <div class="tool-group">
+              <span class="studio-title">开始菜单 &amp; 任务栏工坊</span>
+              <span class="badge">Win7 / StartIsBack++ / StartAllBack</span>
+            </div>
+            <div class="tool-group">
+              <span class="lbl">风格预设</span>
+              <button class="chip sh-preset active" data-preset="nekoha">猫羽雫纯扁平</button>
+              <button class="chip sh-preset" data-preset="win11light">Win11 浅色</button>
+              <button class="chip sh-preset" data-preset="win11dark">暗夜微透</button>
+              <button class="chip sh-preset" data-preset="win7aero">Win7 经典蓝</button>
+            </div>
+            <div class="tool-group right">
+              <button id="sh-export-orb" class="btn sm" title="导出 3 状态垂直精灵图 PNG，可直接放入 StartAllBack\Orbs 或 StartIsBack\Orbs">导出 Start Orb</button>
+              <button id="sh-apply" class="btn primary sm" title="生成全部开始菜单与任务栏贴图并写入当前打开的 .msstyles 主题">一键写入当前主题</button>
+            </div>
+          </div>
+
+          <div class="shell-body">
+            <!-- Left: Live Interactive Shell Preview + Orb Strip + Quick Part Jumps -->
+            <div class="shell-stage-col">
+              <div class="shell-preview-wrap">
+                <canvas id="sh-preview" width="760" height="470"></canvas>
+              </div>
+
+              <div class="shell-bottom-grid">
+                <div class="card">
+                  <div class="card-title">
+                    Start Orb 三态精灵图（Normal / Hover / Pressed）
+                    <span id="sh-orb-size-lbl" class="badge">54×162</span>
+                  </div>
+                  <div class="card-body orb-preview-row">
+                    <canvas id="sh-orb-preview" width="192" height="64" class="bg-checker"></canvas>
+                    <div class="orb-meta">
+                      <div class="muted">导出后可直接放入 <code>StartAllBack\Orbs</code> 或 <code>StartIsBack\Orbs</code>，写入主题时也会同步替换 <code>TaskbarPearl</code> 多 DPI 图标。</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <div class="card-title">快捷部件直达（在图像工坊精修）</div>
+                  <div class="card-body chip-row" id="sh-quick-jumps">
+                    <button class="chip" data-jump-img="794">任务栏底图 #794</button>
+                    <button class="chip" data-jump-img="788">基础任务栏 #788</button>
+                    <button class="chip" data-jump-img="956">任务按钮十态 #956</button>
+                    <button class="chip" data-jump-img="1058">开始按钮 #1058</button>
+                    <button class="chip" data-jump-img="765">菜单左栏 #765</button>
+                    <button class="chip" data-jump-img="1084">菜单右栏 #1084</button>
+                    <button class="chip" data-jump-img="736">搜索栏 #736</button>
+                    <button class="chip" data-jump-img="732">关机按钮 #732</button>
+                    <button class="chip" data-jump-img="1003">系统托盘 #1003</button>
+                    <button class="chip" data-jump-img="1038">显示桌面 #1038</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card shell-guide">
+                <div class="card-title">StartIsBack++ (Win10) / StartAllBack (Win11) 启用方法</div>
+                <div class="card-body muted">
+                  1. 点击右上角「一键写入当前主题」将开始菜单与任务栏样式写入 <code>.msstyles</code>。<br />
+                  2. 将 <code>.msstyles</code> 复制到 <code>%LOCALAPPDATA%\StartAllBack\Styles</code>（Win11）或 <code>%LOCALAPPDATA%\StartIsBack\Styles</code>（Win10）。<br />
+                  3. 在 StartAllBack / StartIsBack++ 设置中分别选择该自定义样式，并将导出的 Start Orb PNG 放入对应 <code>Orbs</code> 目录或点击「+」号导入。
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Style Controls -->
+            <div class="studio-panel shell-controls">
+              <div class="card">
+                <div class="card-title">任务栏（TaskBar2 / TaskBand2）</div>
+                <div class="card-body form-grid">
+                  <div class="row-inline">
+                    <label class="inline">背景色 <input id="sh-tb-bg" type="color" value="#b6e3fc" /></label>
+                    <label class="inline">顶部描边 <input id="sh-tb-border" type="color" value="#80ccf8" /></label>
+                  </div>
+                  <label>任务栏不透明度 <span id="sh-tb-alpha-v">92%</span><input id="sh-tb-alpha" type="range" min="25" max="100" value="92" /></label>
+                  <div class="row-inline">
+                    <label class="inline">激活按钮 <input id="sh-btn-active" type="color" value="#ffffff" /></label>
+                    <label class="inline">悬停按钮 <input id="sh-btn-hover" type="color" value="#eaf6fe" /></label>
+                  </div>
+                  <div class="row-inline">
+                    <label class="inline">指示条色 <input id="sh-btn-accent" type="color" value="#38a4e8" /></label>
+                    <label class="inline">文字/时钟 <input id="sh-tb-text" type="color" value="#1e3a52" /></label>
+                  </div>
+                  <label>按钮圆角 <span id="sh-btn-radius-v">6px</span><input id="sh-btn-radius" type="range" min="0" max="14" value="6" /></label>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-title">开始菜单（StartPanel）</div>
+                <div class="card-body form-grid">
+                  <div class="row-inline">
+                    <label class="inline">左栏底色 <input id="sh-sm-left" type="color" value="#ffffff" /></label>
+                    <label class="inline">左栏文字 <input id="sh-sm-ltext" type="color" value="#243c52" /></label>
+                  </div>
+                  <div class="row-inline">
+                    <label class="inline">右栏底色 <input id="sh-sm-right" type="color" value="#d9f0fe" /></label>
+                    <label class="inline">右栏文字 <input id="sh-sm-rtext" type="color" value="#1e3a52" /></label>
+                  </div>
+                  <div class="row-inline">
+                    <label class="inline">菜单描边 <input id="sh-sm-border" type="color" value="#80ccf8" /></label>
+                    <label class="inline">悬停高亮 <input id="sh-sm-hover" type="color" value="#e4f3fd" /></label>
+                  </div>
+                  <div class="row-inline">
+                    <label class="inline">搜索栏底 <input id="sh-sm-search" type="color" value="#edf7fe" /></label>
+                    <label class="inline">关机按钮 <input id="sh-sm-power" type="color" value="#f288a8" /></label>
+                  </div>
+                  <label>菜单圆角 <span id="sh-sm-radius-v">10px</span><input id="sh-sm-radius" type="range" min="0" max="16" value="10" /></label>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-title">开始按钮（Start Orb / TaskbarPearl）</div>
+                <div class="card-body form-grid">
+                  <div class="row-inline">
+                    <label class="btn xs">
+                      上传自定义图标
+                      <input id="sh-orb-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+                    </label>
+                    <button id="sh-orb-clear" class="btn ghost xs">恢复默认</button>
+                  </div>
+                  <div class="row-inline">
+                    <label class="inline">主色 <input id="sh-orb-bg" type="color" value="#38a4e8" /></label>
+                    <label class="inline">悬停色 <input id="sh-orb-hover" type="color" value="#f288a8" /></label>
+                  </div>
+                  <div class="row-inline">
+                    <label class="inline">规格
+                      <select id="sh-orb-size" class="select xs">
+                        <option value="48">48×144 (Win10/11 标准)</option>
+                        <option value="54" selected>54×162 (StartAllBack 推荐)</option>
+                        <option value="68">68×204 (高分屏 150%+)</option>
+                      </select>
+                    </label>
+                    <label class="inline"><input id="sh-orb-circle" type="checkbox" checked /> 圆形裁切</label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- MODE 5: Visual .theme File Builder & Complete Theme Package Exporter -->
+        <section id="view-theme" class="stage-view">
+          <div class="stage-toolbar studio-bar">
+            <div class="tool-group">
+              <span class="studio-title">Windows .theme 制作器 &amp; 完整主题打包</span>
+              <span class="badge">Win10 / Win11 兼容</span>
+            </div>
+            <div class="tool-group right">
+              <button id="th-copy-ini" class="btn ghost sm">复制 .theme</button>
+              <button id="th-download-ini" class="btn sm">下载 .theme 文件</button>
+              <button id="th-export-pkg" class="btn primary sm">📦 打包完整主题包 (.zip)</button>
+            </div>
+          </div>
+
+          <div class="theme-builder-body">
+            <!-- Left: Visual .theme Configuration Form -->
+            <div class="theme-form-col list-scroll" id="th-form-col">
+              <!-- Populated & wired by extensions.js -->
+            </div>
+
+            <!-- Right: Live .theme Preview + Complete Package Options -->
+            <div class="theme-preview-col">
+              <div class="card">
+                <div class="card-title">
+                  打包内容清单（完整主题包）
+                  <span id="pkg-file-count" class="badge">0 文件</span>
+                </div>
+                <div class="card-body form-grid">
+                  <label class="inline"><input id="pkg-inc-theme" type="checkbox" checked /> 包含 <code>.theme</code> 主题配置文件</label>
+                  <label class="inline"><input id="pkg-inc-msstyles" type="checkbox" checked /> 包含当前已加载的 <code>.msstyles</code> 视觉样式</label>
+                  <label class="inline"><input id="pkg-inc-wallpaper" type="checkbox" checked /> 包含自定义壁纸（放入 <code>Wallpapers/</code>）</label>
+                  <label class="inline"><input id="pkg-inc-icons" type="checkbox" checked /> 包含自定义 5 大桌面图标（放入 <code>Icons/</code>）</label>
+                  <label class="inline"><input id="pkg-inc-openglass" type="checkbox" checked /> 包含当前 OpenGlass 玻璃配置 (<code>OpenGlass.reg</code>)</label>
+                  <label class="inline"><input id="pkg-inc-installer" type="checkbox" checked /> 包含一键提权安装脚本 (<code>Install_Theme.bat</code>)</label>
+                  <div id="pkg-tree" class="pkg-tree"></div>
+                </div>
+              </div>
+
+              <div class="card grow-card">
+                <div class="card-title">
+                  实时 .theme 文件预览
+                  <span id="th-filename-badge" class="badge">CustomTheme.theme</span>
+                </div>
+                <pre id="th-ini-preview" class="ini-preview"></pre>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
 
       <!-- Right Inspector Panel -->
@@ -344,5 +625,6 @@
   </div>
 
   <script src="app.js"></script>
+  <script src="extensions.js"></script>
 </body>
 </html>

@@ -726,3 +726,559 @@ html, body {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #2c3545; border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: #3d4a61; }
+
+/* Start Menu & Taskbar Studio (Mode 4) */
+.shell-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+.shell-stage-col {
+  flex: 1;
+  min-width: 0;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  background: var(--bg);
+}
+.shell-preview-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #141922;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+}
+.shell-preview-wrap canvas {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.shell-bottom-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.orb-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.orb-preview-row canvas {
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.orb-meta {
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.shell-guide .card-body {
+  font-size: 12px;
+  line-height: 1.65;
+}
+.shell-controls {
+  width: 300px;
+}
+
+/* ================= Real Desktop Stage, Draggable Window, 5 Icons ================= */
+.preview-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
+.preview-split > .preview-viewport {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+}
+
+.desktop-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  transition: background-image 0.2s ease;
+}
+
+.preview-viewport.bg-wp-bokeh .desktop-bg {
+  background:
+    radial-gradient(circle at 18% 22%, rgba(255, 255, 255, 0.82) 0%, rgba(255, 255, 255, 0) 42%),
+    radial-gradient(circle at 82% 28%, rgba(212, 232, 255, 0.78) 0%, rgba(212, 232, 255, 0) 45%),
+    radial-gradient(circle at 65% 80%, rgba(247, 214, 230, 0.72) 0%, rgba(247, 214, 230, 0) 48%),
+    linear-gradient(135deg, #cfd9e8 0%, #e7eef6 45%, #d6dfec 100%);
+}
+
+.preview-viewport.bg-wp-win10 .desktop-bg {
+  background:
+    radial-gradient(ellipse at 68% 42%, rgba(76, 185, 255, 0.85) 0%, rgba(16, 110, 190, 0.45) 36%, rgba(4, 24, 54, 0) 70%),
+    linear-gradient(125deg, #04152d 0%, #0a2f66 48%, #071e42 100%);
+}
+
+.preview-viewport.bg-wp-aero .desktop-bg {
+  background:
+    radial-gradient(ellipse at 25% 75%, rgba(112, 224, 255, 0.55) 0%, transparent 55%),
+    radial-gradient(ellipse at 75% 25%, rgba(120, 255, 195, 0.45) 0%, transparent 50%),
+    linear-gradient(145deg, #0b486b 0%, #1c7bb8 45%, #3b9dd8 75%, #0d3a58 100%);
+}
+
+.preview-viewport.bg-wp-dark .desktop-bg {
+  background:
+    radial-gradient(circle at 30% 20%, rgba(92, 120, 210, 0.28) 0%, transparent 45%),
+    radial-gradient(circle at 75% 78%, rgba(180, 96, 168, 0.24) 0%, transparent 50%),
+    linear-gradient(140deg, #10141d 0%, #181e2c 55%, #0e1118 100%);
+}
+
+.preview-viewport.bg-dark .desktop-bg,
+.preview-viewport.bg-light .desktop-bg,
+.preview-viewport.bg-checker .desktop-bg {
+  background: transparent;
+}
+
+.desktop-icons {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.desktop-icon {
+  width: 74px;
+  padding: 6px 4px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  position: relative;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.desktop-icon:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.desktop-icon.selected {
+  background: rgba(56, 152, 236, 0.32);
+  border-color: rgba(120, 196, 255, 0.72);
+}
+
+.desktop-icon-img {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35));
+}
+
+.desktop-icon-img img,
+.desktop-icon-img svg {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+}
+
+.desktop-icon-lbl {
+  font-size: 11px;
+  line-height: 1.25;
+  color: #ffffff;
+  text-align: center;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.88), 0 0 2px rgba(0, 0, 0, 0.75);
+  word-break: keep-all;
+}
+
+.desktop-icon-edit {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: none;
+  background: rgba(15, 23, 42, 0.78);
+  color: #e2e8f0;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.desktop-icon:hover .desktop-icon-edit {
+  opacity: 1;
+}
+
+.stage-wrap {
+  position: relative;
+  z-index: 4;
+  transform-origin: center center;
+}
+
+.stage-wrap.can-drag-title {
+  cursor: grab;
+}
+
+.stage-wrap.dragging {
+  cursor: grabbing;
+}
+
+/* ================= OpenGlass Live Glass Overlay ================= */
+.openglass-layer {
+  position: absolute;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.openglass-layer .og-blur,
+.openglass-layer .og-tint,
+.openglass-layer .og-afterglow,
+.openglass-layer .og-reflection,
+.openglass-layer .og-material,
+.openglass-layer .og-rim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.openglass-layer .og-rim {
+  border: 1px solid rgba(255, 255, 255, 0.52);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 8px 28px rgba(0, 0, 0, 0.35);
+}
+
+.openglass-layer .og-caption-glow {
+  position: absolute;
+  top: 2px;
+  left: 28px;
+  height: 24px;
+  width: 190px;
+  border-radius: 999px;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0) 72%);
+  filter: blur(5px);
+  opacity: 0;
+}
+
+#preview-canvas {
+  position: relative;
+  z-index: 1;
+}
+
+.text-layer {
+  z-index: 2;
+}
+
+/* ================= OpenGlass Official-Style Config Drawer ================= */
+.openglass-drawer {
+  width: 340px;
+  flex-shrink: 0;
+  background: var(--bg-panel, #161922);
+  border-left: 1px solid var(--border, #2a3040);
+  display: flex;
+  flex-direction: column;
+  z-index: 10;
+}
+
+.openglass-drawer.hidden {
+  display: none;
+}
+
+.og-head {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border, #2a3040);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.og-title {
+  font-weight: 600;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.og-top-controls {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border, #2a3040);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.og-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.og-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border, #2a3040);
+  background: rgba(0, 0, 0, 0.15);
+  overflow-x: auto;
+}
+
+.og-tab {
+  flex: 1;
+  padding: 7px 6px;
+  font-size: 11px;
+  background: transparent;
+  color: var(--text-muted, #94a3b8);
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.og-tab:hover {
+  color: var(--text, #e2e8f0);
+}
+
+.og-tab.active {
+  color: var(--accent, #60a5fa);
+  border-bottom-color: var(--accent, #60a5fa);
+  font-weight: 600;
+}
+
+.og-tab-reg.active {
+  color: #f59e0b;
+  border-bottom-color: #f59e0b;
+}
+
+.og-body {
+  flex: 1;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.og-section {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border, #2a3040);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.og-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted, #94a3b8);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.og-reg-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.og-swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 5px;
+}
+
+.og-swatch {
+  height: 22px;
+  border-radius: 4px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  transition: transform 0.1s, border-color 0.1s;
+}
+
+.og-swatch:hover {
+  transform: scale(1.1);
+}
+
+.og-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px var(--accent, #60a5fa);
+}
+
+.og-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.og-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.og-field input[type="range"] {
+  width: 100%;
+}
+
+.og-key-hint {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: var(--text-muted, #8b95a5);
+}
+
+.og-footer {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border, #2a3040);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ================= Visual .theme Builder & Package Exporter ================= */
+.theme-builder-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 12px;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.theme-form-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+
+.theme-preview-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.grow-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ini-preview {
+  flex: 1;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  background: rgba(0, 0, 0, 0.25);
+  white-space: pre;
+}
+
+.icon-grid-5 {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.icon-card {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border, #2a3040);
+  border-radius: 6px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.icon-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-card-preview {
+  width: 36px;
+  height: 36px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.icon-card-preview img,
+.icon-card-preview svg {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.pkg-tree {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #93c5fd;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border, #2a3040);
+  border-radius: 5px;
+  padding: 8px 10px;
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre;
+}
+
+.wp-thumb-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wp-thumb {
+  width: 96px;
+  height: 56px;
+  border-radius: 4px;
+  border: 1px solid var(--border, #2a3040);
+  background-size: cover;
+  background-position: center;
+  flex-shrink: 0;
+}
