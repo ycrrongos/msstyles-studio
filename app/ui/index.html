@@ -116,6 +116,7 @@
             <div class="tool-group">
               <button id="btn-openglass-toggle" class="btn sm toggle" title="按 OpenGlass 渲染逻辑开启实时 Aero 玻璃效果预览">✨ OpenGlass</button>
               <button id="btn-openglass-panel" class="btn ghost sm" title="打开 OpenGlass 配置工具（含官方全部选项 + 仅注册表隐藏功能 + 导出）">玻璃设置</button>
+              <button id="btn-quick-export-pkg" class="btn primary sm" title="直接导出纯净主题包 (.zip)，解压到 C:\Windows\Resources\Themes 即可安装">📦 导出主题包</button>
             </div>
             <div class="tool-group">
               <button id="btn-pick-mode" class="btn sm toggle" title="开启后左键点击控件直接打开右侧属性检查器；关闭时可正常点击交互（也可按 E 键检查）">点选检查</button>
@@ -169,6 +170,105 @@
                 <canvas id="preview-canvas"></canvas>
                 <div id="text-layer" class="text-layer"></div>
                 <div id="hover-box" class="hover-box hidden"></div>
+              </div>
+
+              <!-- Unified Real Windows Start Menu Popup -->
+              <div id="win-start-menu" class="win-start-menu hidden">
+                <div class="wsm-glass-bg"></div>
+                <div class="wsm-body">
+                  <div class="wsm-left">
+                    <div class="wsm-app-list" id="wsm-app-list">
+                      <button class="wsm-item" data-launch-scene="controls">
+                        <span class="wsm-ico">🎛️</span>
+                        <span class="wsm-lbl"><b>控件预览</b><small>Control Preview</small></span>
+                      </button>
+                      <button class="wsm-item" data-launch-scene="explorer">
+                        <span class="wsm-ico">📁</span>
+                        <span class="wsm-lbl"><b>文件资源管理器</b><small>Windows Explorer</small></span>
+                      </button>
+                      <button class="wsm-item" data-launch-scene="window">
+                        <span class="wsm-ico">🪟</span>
+                        <span class="wsm-lbl"><b>窗口框架测试</b><small>DWMWindow / Window</small></span>
+                      </button>
+                      <div class="wsm-sep"></div>
+                      <button class="wsm-item" data-wsm-action="openglass">
+                        <span class="wsm-ico">✨</span>
+                        <span class="wsm-lbl"><b>OpenGlass 玻璃设置</b><small>Aero 毛玻璃与注册表</small></span>
+                      </button>
+                      <button class="wsm-item" data-wsm-action="themebuilder">
+                        <span class="wsm-ico">🎨</span>
+                        <span class="wsm-lbl"><b>个性化与主题打包</b><small>.theme 与 .zip 导出</small></span>
+                      </button>
+                      <button class="wsm-item" data-wsm-action="reset">
+                        <span class="wsm-ico">🔄</span>
+                        <span class="wsm-lbl"><b>重置桌面与窗口</b><small>恢复默认位置和状态</small></span>
+                      </button>
+                    </div>
+                    <div class="wsm-search-wrap">
+                      <input id="wsm-search" class="wsm-search" type="text" placeholder="搜索程序和文件..." />
+                    </div>
+                  </div>
+                  <div class="wsm-right">
+                    <div class="wsm-user-tile">
+                      <div class="wsm-avatar">👤</div>
+                      <span class="wsm-username">Administrator</span>
+                    </div>
+                    <button class="wsm-place" data-launch-scene="explorer">此电脑</button>
+                    <button class="wsm-place" data-launch-scene="explorer">用户文档</button>
+                    <button class="wsm-place" data-launch-scene="controls">控制面板</button>
+                    <button class="wsm-place" data-wsm-action="themebuilder">个性化 (.theme)</button>
+                    <button class="wsm-place" data-wsm-action="openglass">OpenGlass 配置</button>
+                    <div class="wsm-right-spacer"></div>
+                    <div class="wsm-power-row">
+                      <button class="wsm-power-btn" data-wsm-action="show-desktop" title="最小化全部窗口并查看桌面">显示桌面</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Unified Real Windows Taskbar -->
+              <div id="win-taskbar" class="win-taskbar">
+                <div class="wtb-bg" id="wtb-bg"></div>
+                <div class="wtb-inner">
+                  <button id="tb-start-btn" class="wtb-start" title="开始 (点击打开/关闭开始菜单)">
+                    <span class="wtb-start-glyph">⊞</span>
+                  </button>
+                  <div class="wtb-tasks" id="wtb-tasks">
+                    <button class="wtb-task active" data-tb-scene="controls" title="控件预览（点击激活 / 再次点击最小化）">
+                      <span class="wtb-task-ico">🎛️</span>
+                      <span class="wtb-task-lbl">控件预览</span>
+                    </button>
+                    <button class="wtb-task" data-tb-scene="explorer" title="文件资源管理器">
+                      <span class="wtb-task-ico">📁</span>
+                      <span class="wtb-task-lbl">资源管理器</span>
+                    </button>
+                    <button class="wtb-task" data-tb-scene="window" title="窗口框架">
+                      <span class="wtb-task-ico">🪟</span>
+                      <span class="wtb-task-lbl">窗口框架</span>
+                    </button>
+                  </div>
+                  <div class="wtb-tray">
+                    <button id="tb-og-pill" class="wtb-tray-btn" title="快速开关 OpenGlass 玻璃效果">✨</button>
+                    <span class="wtb-tray-ico" title="网络：已连接">🌐</span>
+                    <span class="wtb-tray-ico" title="音量：100%">🔊</span>
+                    <div class="wtb-clock" id="wtb-clock" title="系统时间">
+                      <span id="wtb-time">12:00</span>
+                      <span id="wtb-date">2026/12/12</span>
+                    </div>
+                    <button id="tb-show-desktop" class="wtb-show-desktop" title="显示桌面（最小化/还原窗口）"></button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Desktop Right-Click Context Menu -->
+              <div id="desktop-ctx-menu" class="desktop-ctx-menu hidden">
+                <button data-ctx="controls">打开 控件预览</button>
+                <button data-ctx="explorer">打开 文件资源管理器</button>
+                <button data-ctx="center">居中当前窗口</button>
+                <div class="ctx-sep"></div>
+                <button data-ctx="openglass">切换 OpenGlass 实时玻璃</button>
+                <button data-ctx="wallpaper">更换桌面壁纸...</button>
+                <button data-ctx="themebuilder">个性化（.theme 制作与打包）</button>
               </div>
             </div>
 
@@ -566,12 +666,14 @@
                   <span id="pkg-file-count" class="badge">0 文件</span>
                 </div>
                 <div class="card-body form-grid">
-                  <label class="inline"><input id="pkg-inc-theme" type="checkbox" checked /> 包含 <code>.theme</code> 主题配置文件</label>
-                  <label class="inline"><input id="pkg-inc-msstyles" type="checkbox" checked /> 包含当前已加载的 <code>.msstyles</code> 视觉样式</label>
-                  <label class="inline"><input id="pkg-inc-wallpaper" type="checkbox" checked /> 包含自定义壁纸（放入 <code>Wallpapers/</code>）</label>
-                  <label class="inline"><input id="pkg-inc-icons" type="checkbox" checked /> 包含自定义 5 大桌面图标（放入 <code>Icons/</code>）</label>
-                  <label class="inline"><input id="pkg-inc-openglass" type="checkbox" checked /> 包含当前 OpenGlass 玻璃配置 (<code>OpenGlass.reg</code>)</label>
-                  <label class="inline"><input id="pkg-inc-installer" type="checkbox" checked /> 包含一键提权安装脚本 (<code>Install_Theme.bat</code>)</label>
+                  <div class="muted" style="font-size:11.5px;margin-bottom:4px">默认输出纯净结构（同 Porcelain_TW10），直接解压到 <code>C:\Windows\Resources\Themes\</code> 即可生效：</div>
+                  <label class="inline"><input id="pkg-inc-theme" type="checkbox" checked /> 包含 <code>.theme</code> 主题配置文件（根目录）</label>
+                  <label class="inline"><input id="pkg-inc-msstyles" type="checkbox" checked /> 包含当前 <code>.msstyles</code> 视觉样式（<code>主题目录/</code>）</label>
+                  <label class="inline"><input id="pkg-inc-shell" type="checkbox" checked /> 自动打包同级 <code>Shell/NormalColor/shellstyle.dll</code> 与语言 <code>.mui</code></label>
+                  <label class="inline"><input id="pkg-inc-wallpaper" type="checkbox" checked /> 包含自定义壁纸（<code>主题目录/Wallpapers/</code>）</label>
+                  <label class="inline"><input id="pkg-inc-icons" type="checkbox" checked /> 包含自定义 5 大桌面图标（<code>主题目录/Icons/</code>）</label>
+                  <label class="inline"><input id="pkg-inc-openglass" type="checkbox" /> 附加 OpenGlass 玻璃注册表 (<code>OpenGlass.reg</code>)</label>
+                  <label class="inline"><input id="pkg-inc-installer" type="checkbox" /> 附加一键安装脚本 (<code>Install_Theme.bat</code>) 与说明</label>
                   <div id="pkg-tree" class="pkg-tree"></div>
                 </div>
               </div>

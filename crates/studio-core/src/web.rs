@@ -354,3 +354,71 @@ mod roundtrip_tests {
         assert!(base64_decode("!!!!").is_err());
     }
 }
+
+/// Renders live theme-accurate Taskbar, Start Orb, Task Buttons, and Start Menu
+/// bitmaps as base64 PNG data URLs for the unified Windows desktop shell overlay.
+pub fn shell_assets_json(style: &VisualStyle) -> String {
+    use crate::color::{Color, Rect};
+
+    let render_part = |classes: &[&str], part: i32, state: i32, w: i32, h: i32| -> String {
+        for &cls in classes {
+            if style.class_by_name(cls).is_none() {
+                continue;
+            }
+            let mut sc = Scene::new(w, h, Color::rgba(0, 0, 0, 0));
+            if sc.paint_widget(style, cls, part, state, Rect::new(0, 0, w, h)) {
+                let bmp = sc.canvas.to_bitmap();
+                if let Ok(png) = encode_png(&bmp) {
+                    return format!("data:image/png;base64,{}", base64(&png));
+                }
+            }
+        }
+        String::new()
+    };
+
+    let pick_color = |classes: &[&str], part: i32, state: i32, prop_id: i32, fallback: &str| -> String {
+        for &cls in classes {
+            let map = style.effective_prop_map(cls, part, state);
+            if let Some(PropValue::Color(c)) = map.get(&prop_id).map(|p| &p.value) {
+                return c.to_hex();
+            }
+        }
+        fallback.to_string()
+    };
+
+    let tb_classes = &["TaskBar2Composited::TaskBar", "TaskBar2::TaskBar"];
+    let sp_classes = &["StartPanelComposited::StartPanel", "StartPanel"];
+    let clk_classes = &["TrayNotifyComposited::Clock", "TrayNotify::Clock"];
+
+    let taskbar_bg = render_part(tb_classes, 1, 1, 980, 44);
+    let orb_normal = render_part(&["TaskbarPearl"], 1, 1, 44, 44);
+    let orb_hover = render_part(&["TaskbarPearl"], 1, 2, 44, 44);
+    let orb_pressed = render_part(&["TaskbarPearl"], 1, 3, 44, 44);
+    let btn_normal = render_part(&["TaskBand2"], 5, 1, 150, 36);
+    let btn_hover = render_part(&["TaskBand2"], 5, 2, 150, 36);
+    let btn_active = render_part(&["TaskBand2"], 5, 3, 150, 36);
+    let start_left = render_part(sp_classes, 4, 1, 248, 360);
+    let start_right = render_part(sp_classes, 6, 1, 168, 360);
+
+    let accent = pick_color(&["sysmetrics"], 0, 0, crate::render::scene::ids::HIGHLIGHT, "#0078d7");
+    let tb_text = pick_color(clk_classes, 1, 1, crate::render::scene::ids::TEXTCOLOR, "#ffffff");
+    let sp_left_text = pick_color(sp_classes, 4, 1, crate::render::scene::ids::TEXTCOLOR, "#1c1c1c");
+    let sp_right_text = pick_color(sp_classes, 6, 1, crate::render::scene::ids::TEXTCOLOR, "#1c1c1c");
+
+    format!(
+        "{{\"taskbarBg\":{},\"orbNormal\":{},\"orbHover\":{},\"orbPressed\":{},\"btnNormal\":{},\"btnHover\":{},\"btnActive\":{},\"startLeft\":{},\"startRight\":{},\"accentColor\":{},\"taskbarText\":{},\"startLeftText\":{},\"startRightText\":{}}}",
+        json_str(&taskbar_bg),
+        json_str(&orb_normal),
+        json_str(&orb_hover),
+        json_str(&orb_pressed),
+        json_str(&btn_normal),
+        json_str(&btn_hover),
+        json_str(&btn_active),
+        json_str(&start_left),
+        json_str(&start_right),
+        json_str(&accent),
+        json_str(&tb_text),
+        json_str(&sp_left_text),
+        json_str(&sp_right_text),
+    )
+}
