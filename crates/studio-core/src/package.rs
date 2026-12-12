@@ -21,11 +21,22 @@ impl ZipBuilder {
         Self { entries: Vec::new() }
     }
 
-    pub fn add_file(&mut self, path: impl Into<String>, data: Vec<u8>) {
+    pub fn add_file(&mut self, path: impl Into<String>, mut data: Vec<u8>) {
         let clean = path.into().replace('\\', "/").trim_start_matches('/').to_string();
-        if !clean.is_empty() {
-            self.entries.push(PackageEntry { path: clean, data });
+        if clean.is_empty() {
+            return;
         }
+        // Windows Settings (GetPrivateProfileStringW) requires UTF-16LE with BOM for
+        // non-ASCII / Chinese DisplayName in .theme INI files; UTF-8 causes mojibake.
+        if clean.to_ascii_lowercase().ends_with(".theme")
+            && !data.starts_with(&[0xFF, 0xFE])
+            && !data.starts_with(&[0xFE, 0xFF])
+        {
+            if let Ok(text) = std::str::from_utf8(&data) {
+                data = encode_utf16le_bom_crlf(text);
+            }
+        }
+        self.entries.push(PackageEntry { path: clean, data });
     }
 
     pub fn finish(self) -> Vec<u8> {
@@ -203,5 +214,17 @@ mod tests {
         assert_eq!(&bytes[0..2], &[0xFF, 0xFE]);
         // A, \r, \n, B -> 4 UTF-16LE code units = 8 bytes + 2 BOM = 10 bytes
         assert_eq!(bytes.len(), 10);
+
+        // Verify Chinese DisplayName in .theme encodes cleanly to UTF-16LE BOM
+        let zh = encode_utf16le_bom_crlf("[Theme]\nDisplayName=猫羽雫 (Win10)\n");
+        assert_eq!(&zh[0..2], &[0xFF, 0xFE]);
+        let u16s: Vec<u16> = zh[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        assert_eq!(
+            String::from_utf16(&u16s).unwrap(),
+            "[Theme]\r\nDisplayName=猫羽雫 (Win10)\r\n"
+        );
     }
 }
